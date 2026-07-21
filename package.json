@@ -1,0 +1,21 @@
+{
+  "name": "octopus-tariff-compare",
+  "version": "0.1.0",
+  "description": "Backtest your Octopus Energy consumption against alternative tariffs using the public Octopus API. Local-only: your API key never leaves your machine.",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "compare": "tsx src/cli/index.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "^26.1.1",
+    "tsx": "^4.19.0",
+    "typescript": "^5.6.0",
+    "vitest": "^2.1.0"
+  }
+}
