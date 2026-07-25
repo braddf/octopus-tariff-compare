@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { rateAt, simulateTariff, shiftPeakLoad, usageProfile } from "../src/core/simulate.ts";
+import { assessCoverage, rateAt, simulateTariff, shiftPeakLoad, usageProfile } from "../src/core/simulate.ts";
 import type { ConsumptionReading, RateInterval, TariffRates } from "../src/core/types.ts";
 
 const HH = 30 * 60 * 1000;
@@ -115,5 +115,45 @@ describe("shiftPeakLoad", () => {
   it("is a no-op at fraction 0", () => {
     const day = readings("2025-01-15T17:00:00Z", [2]);
     expect(shiftPeakLoad(day, flatTariff(10, 0), 0)).toBe(day);
+  });
+});
+
+describe("assessCoverage", () => {
+  it("refuses to call a 9-day fixed tariff annualisable — no linear scaling", () => {
+    // A brand-new tariff with under two weeks of real data: exactly the
+    // "£40 over 9 days" case the no-fake-scaling rule exists to block.
+    const r = readings("2026-07-18T10:00:00Z", [1, 1, 1, 1]);
+    const result = simulateTariff(r, flatTariff(25, 50));
+    const cov = assessCoverage(result);
+    expect(cov.annualisable).toBe(false);
+    expect(cov.monthsFullyPriced).toBe(1);
+    expect(cov.reason).toMatch(/refusing to scale/);
+  });
+
+  it("is annualisable once 12 distinct calendar months are each fully priced", () => {
+    const tariff = flatTariff(20, 0);
+    const allMonths = Array.from({ length: 12 }, (_, i) =>
+      readings(`2025-${String(i + 1).padStart(2, "0")}-10T10:00:00Z`, [1]),
+    ).flat();
+    const result = simulateTariff(allMonths, tariff);
+    const cov = assessCoverage(result);
+    expect(cov.monthsFullyPriced).toBe(12);
+    expect(cov.annualisable).toBe(true);
+    expect(cov.reason).toBeUndefined();
+  });
+
+  it("a month with a partial rate-history gap doesn't count as fully priced", () => {
+    const tariff = flatTariff(20, 0);
+    tariff.unitRates = [{ validFromMs: 0, validToMs: Date.parse("2025-01-15T12:00:00Z"), pencePerUnitIncVat: 20 }];
+    // One priced reading, one unpriced reading, same month.
+    const r = [
+      ...readings("2025-01-10T10:00:00Z", [1]),
+      ...readings("2025-01-20T10:00:00Z", [1]),
+    ];
+    const result = simulateTariff(r, tariff);
+    const cov = assessCoverage(result);
+    expect(cov.monthsWithData).toBe(1);
+    expect(cov.monthsFullyPriced).toBe(0);
+    expect(cov.annualisable).toBe(false);
   });
 });

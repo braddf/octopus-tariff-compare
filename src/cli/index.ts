@@ -8,7 +8,7 @@
  */
 
 import { existsSync, readFileSync } from "node:fs";
-import { riskStats, simulateTariff, shiftPeakLoad, standoutDays, usageProfile } from "../core/simulate.ts";
+import { assessCoverage, riskStats, simulateTariff, shiftPeakLoad, standoutDays, usageProfile } from "../core/simulate.ts";
 import { buildStressRateLookup, stressReplay, type StressWindow } from "../core/stress.ts";
 import type { ConsumptionReading, Fuel, SimulationResult, TariffRates } from "../core/types.ts";
 import { OctopusClient, parseTariffCode, type AccountAgreement } from "./octopus.ts";
@@ -72,7 +72,11 @@ function printComparisonTable(results: SimulationResult[], baselineIdx = 0): voi
   const header = ["Tariff", "Total", "Unit cost", "Standing", "p/kWh", "Coverage", "vs baseline"];
   const rows = results.map((r) => {
     const cov = coverage(r);
-    const lowCoverage = cov < MIN_COVERAGE_FOR_TOTAL;
+    // Either signal disqualifies the headline total: a raw rate-history gap
+    // (coverage fraction) or too little seasonal spread to be annualisable
+    // (see assessCoverage's no-fake-scaling rule) — a tariff can fail the
+    // latter with a perfectly gap-free but short history.
+    const lowCoverage = cov < MIN_COVERAGE_FOR_TOTAL || !assessCoverage(r).annualisable;
     let vsBaseline: string;
     if (r === base) {
       vsBaseline = "—";
@@ -106,6 +110,11 @@ function printComparisonTable(results: SimulationResult[], baselineIdx = 0): voi
         `⚠  ${r.tariff.displayName}: ${r.unpricedReadings} readings had no rate data ` +
           `(product chain gap — its total is understated; see README)`,
       );
+      continue; // already explains the gap; avoid a second, redundant warning below
+    }
+    const covAssessment = assessCoverage(r);
+    if (!covAssessment.annualisable) {
+      console.log(`⚠  ${r.tariff.displayName}: ${covAssessment.reason}`);
     }
   }
 }

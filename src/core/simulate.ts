@@ -286,6 +286,50 @@ export function riskStats(
   };
 }
 
+// ---------------------------------------------------------- coverage / no-fake-scaling
+
+/** A full seasonal cycle needs every calendar month represented. */
+const MONTHS_PER_YEAR = 12;
+
+export interface CoverageAssessment {
+  /** Distinct calendar months (Europe/London) with at least one priced reading. */
+  monthsWithData: number;
+  /** Of those, months where every reading was priced (no rate-history gap). */
+  monthsFullyPriced: number;
+  /**
+   * True only when there's a genuine full seasonal cycle of real, fetched
+   * data (12 distinct fully-priced calendar months) behind this result.
+   *
+   * NO-FAKE-SCALING RULE: annualisable is never derived by linear
+   * extrapolation (e.g. "£40 over 9 days -> ×365/9"). A handful of summer
+   * days scaled up that way would silently omit winter entirely and
+   * understate cost worst for exactly the volatile tariffs this tool exists
+   * to stress-test. If a tariff hasn't been priced across a real year, don't
+   * scale it — refuse and say so; a gap is honest, a scaled guess isn't.
+   */
+  annualisable: boolean;
+  /** Present iff !annualisable — why scaling to an annual figure was refused. */
+  reason?: string;
+}
+
+export function assessCoverage(result: SimulationResult): CoverageAssessment {
+  let monthsFullyPriced = 0;
+  for (const m of result.monthly.values()) {
+    if (m.totalReadings > 0 && m.unpricedReadings === 0) monthsFullyPriced += 1;
+  }
+  const monthsWithData = result.monthly.size;
+  const annualisable = monthsFullyPriced >= MONTHS_PER_YEAR;
+  return {
+    monthsWithData,
+    monthsFullyPriced,
+    annualisable,
+    reason: annualisable
+      ? undefined
+      : `only ${monthsFullyPriced} fully-priced calendar month(s) — too little history for an annual ` +
+        `figure to mean anything; refusing to scale rather than guess`,
+  };
+}
+
 // -------------------------------------------------------------- standout days
 
 export interface StandoutDays {
