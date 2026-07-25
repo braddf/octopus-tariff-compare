@@ -115,6 +115,25 @@ export function heatingTier(month: number): HeatingTier {
   return HEATING_TIER_BY_MONTH[month]!;
 }
 
+/**
+ * The UTC instant of local midnight on the 1st of (year, monthIndex0) in
+ * Europe/London. `monthIndex0` is 0-indexed (Jan = 0) and may be negative or
+ * >11 — Date.UTC rolls the year over/underflow correctly, same as native Date
+ * arithmetic.
+ *
+ * Needed anywhere a window boundary must land on a true *local* calendar
+ * month edge (e.g. core/asat.ts's environmentWindow): a plain UTC-midnight
+ * guess is off by the local UTC offset during BST, which would otherwise
+ * leak the last local half-hour of one month into the next month's bucket.
+ */
+export function londonMonthStartUTC(year: number, monthIndex0: number): number {
+  const guessMs = Date.UTC(year, monthIndex0, 1, 0, 0, 0);
+  const parts = londonParts.formatToParts(guessMs);
+  const hourStr = parts.find((p) => p.type === "hour")?.value ?? "00";
+  const hour = hourStr === "24" ? 0 : Number(hourStr);
+  return guessMs - hour * 3_600_000;
+}
+
 const halfHourParts = new Intl.DateTimeFormat("en-GB", {
   timeZone: "Europe/London",
   hour: "2-digit",

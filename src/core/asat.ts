@@ -10,10 +10,12 @@
  * never on rates from whichever month the tool happens to be run in.
  *
  * Alignment reuses core/stress.ts's (calendar month, local half-hour slot)
- * table: an environment window spanning ~12-13 months contains each calendar
- * month at most once, so the same averaging machinery that handles a
- * multi-year stress window degenerates here to "the one real occurrence" —
- * exactly the "most recent equivalent-month rate data" this needs.
+ * table: a calendar-month-aligned 12-month environment window (see
+ * environmentWindow) contains each calendar month exactly once, so the same
+ * averaging machinery that handles a multi-year stress window degenerates
+ * here to "the one real occurrence" — exactly the "most recent equivalent-
+ * month rate data" this needs. (A day-aligned window would split the
+ * boundary month across two years instead — see environmentWindow's doc.)
  *
  * Pure, no I/O — the CLI fetches the environment's rates (same tariffRates()
  * call as everywhere else) and hands them here.
@@ -27,27 +29,15 @@ import {
   londonDateKey,
   londonHalfHourSlot,
   londonMonth,
+  londonMonthStartUTC,
   type HeatingTier,
 } from "./time.ts";
-
-/** Human-readable name for the tier a fallback actually matched — the whole
- * point of the note is honesty about what it fell back to. */
-function tierLabel(tier: HeatingTier): string {
-  switch (tier) {
-    case "deep-winter":
-      return "cold-month";
-    case "shoulder":
-      return "shoulder-season";
-    case "summer":
-      return "warm-month";
-  }
-}
 import { buildStandingChargeTable, buildUnitRateTable, slotKey, type StressWindow } from "./stress.ts";
 
 export interface RepriceOptions {
   /** Reproducibility anchor. Defaults to Date.now(). */
   asAtMs?: number;
-  /** How far back the environment window reaches, looking for real rate data. Default 13 (covers a full 12-month cycle even if the newest month just started). */
+  /** How many full calendar months the environment window reaches back. Default 12 (a full year, ending the month before asAtMs's — see environmentWindow). */
   environmentMonths?: number;
 }
 
@@ -63,10 +53,47 @@ export interface AsAtResult extends SimulationResult {
   monthNotes: Map<string, MonthNote>;
 }
 
-export function monthsBefore(epochMs: number, months: number): number {
-  const d = new Date(epochMs);
-  d.setUTCMonth(d.getUTCMonth() - months);
-  return d.getTime();
+/** Human-readable name for the tier a fallback actually matched — the whole
+ * point of the note is honesty about what it fell back to. */
+function tierLabel(tier: HeatingTier): string {
+  switch (tier) {
+    case "deep-winter":
+      return "cold-month";
+    case "shoulder":
+      return "shoulder-season";
+    case "summer":
+      return "warm-month";
+  }
+}
+
+/**
+ * The as-at environment window: `environmentMonths` whole Europe/London
+ * calendar months ending the month before asAtMs's own month (exclusive of
+ * asAtMs's month).
+ *
+ * Calendar-month-aligned deliberately, not a day-preserving subtraction: a
+ * day-aligned window (e.g. "12 months before 25 July") splits the boundary
+ * month across two different years and *averages* them — silently blending
+ * two price regimes for exactly the month nearest the as-at date, which
+ * defeats "most recent equivalent month" for that one month. Aligning to
+ * whole months means every one of the 12 months appears exactly once, and
+ * asAtMs's own still-in-progress month is excluded entirely rather than
+ * diluted — its "most recent equivalent" naturally becomes last year's
+ * completed occurrence instead.
+ *
+ * Boundaries use londonMonthStartUTC (true local midnight), not a plain UTC
+ * month start: during BST a UTC month boundary is an hour late by local
+ * time, which would otherwise leak a couple of half-hours from one side of
+ * the boundary into the wrong month's bucket — the same class of bug at
+ * smaller scale.
+ */
+export function environmentWindow(asAtMs: number, environmentMonths: number): { fromMs: number; toMs: number } {
+  const { yearMonth } = londonBucket(asAtMs);
+  const year = Number(yearMonth.slice(0, 4));
+  const month0 = Number(yearMonth.slice(5, 7)) - 1; // 0-indexed
+  const toMs = londonMonthStartUTC(year, month0);
+  const fromMs = londonMonthStartUTC(year, month0 - environmentMonths);
+  return { fromMs, toMs };
 }
 
 /**
@@ -103,12 +130,8 @@ export function buildAsAtRateLookup(
   opts: RepriceOptions = {},
 ): (epochMs: number) => RateInterval | undefined {
   const asAtMs = opts.asAtMs ?? Date.now();
-  const environmentMonths = opts.environmentMonths ?? 13;
-  const window: StressWindow = {
-    label: "as-at environment",
-    fromMs: monthsBefore(asAtMs, environmentMonths),
-    toMs: asAtMs,
-  };
+  const environmentMonths = opts.environmentMonths ?? 12;
+  const window: StressWindow = { label: "as-at environment", ...environmentWindow(asAtMs, environmentMonths) };
   const unitRateTable = buildUnitRateTable(tariffAsAtRates, window);
   const availableUnitMonths = new Set([...unitRateTable.keys()].map((k) => Number(k.split("-")[0])));
 
@@ -140,12 +163,8 @@ export function asAtReprice(
   opts: RepriceOptions = {},
 ): AsAtResult {
   const asAtMs = opts.asAtMs ?? Date.now();
-  const environmentMonths = opts.environmentMonths ?? 13;
-  const window: StressWindow = {
-    label: "as-at environment",
-    fromMs: monthsBefore(asAtMs, environmentMonths),
-    toMs: asAtMs,
-  };
+  const environmentMonths = opts.environmentMonths ?? 12;
+  const window: StressWindow = { label: "as-at environment", ...environmentWindow(asAtMs, environmentMonths) };
 
   const unitRateTable = buildUnitRateTable(tariffAsAtRates, window);
   const standingChargeTable = buildStandingChargeTable(tariffAsAtRates, window);

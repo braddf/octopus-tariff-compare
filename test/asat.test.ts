@@ -118,6 +118,22 @@ describe("asAtReprice", () => {
     expect(note?.detail).toMatch(/insufficient seasonally-comparable/);
   });
 
+  it("does not blend two different years' rates for the month nearest a mid-month as-at date (regression)", () => {
+    // A day-preserving window (e.g. "12 months before the 25th") would split
+    // July across two years and average them; the calendar-aligned window
+    // must instead use only the one, most-recently-*completed* July.
+    const env = flatMonthTariff([
+      { fromIso: "2025-07-01T00:00:00Z", toIso: "2025-08-01T00:00:00Z", pence: 20 }, // last July
+      { fromIso: "2026-07-01T00:00:00Z", toIso: "2026-08-01T00:00:00Z", pence: 999 }, // this (in-progress) July — must be excluded
+    ]);
+    const result = asAtReprice([reading("2024-07-10T12:00:00Z")], env, {
+      asAtMs: Date.parse("2026-07-25T13:00:00Z"), // mid-month, not aligned to a month boundary
+      environmentMonths: 12,
+    });
+    expect(result.unpricedReadings).toBe(0);
+    expect(result.unitCostPence).toBeCloseTo(20, 5); // last July only, not a blend with 999p
+  });
+
   it("mind DST: October's environment data (spanning the BST→GMT transition) still keys by true local half-hour", () => {
     // 2025-10-26 is the UK clocks-back day; this environment spans it, so the
     // sampling loop (fixed-size UTC ticks) crosses the offset change mid-month.

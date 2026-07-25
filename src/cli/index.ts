@@ -10,7 +10,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { assessCoverage, riskStats, simulateTariff, shiftPeakLoad, standoutDays, usageProfile } from "../core/simulate.ts";
 import { buildStressRateLookup, stressReplay, type StressWindow } from "../core/stress.ts";
-import { asAtReprice, buildAsAtRateLookup, monthsBefore, type AsAtResult } from "../core/asat.ts";
+import { asAtReprice, buildAsAtRateLookup, environmentWindow, type AsAtResult } from "../core/asat.ts";
 import type { ConsumptionReading, Fuel, RateInterval, SimulationResult, TariffRates } from "../core/types.ts";
 import { OctopusClient, parseTariffCode, type AccountAgreement } from "./octopus.ts";
 import {
@@ -407,10 +407,12 @@ async function buildStressResult(
 }
 
 /**
- * Fetch `spec`'s own product chain over the as-at environment window (most
- * recent `environmentMonths` months ending at `asAtMs`), then re-price
+ * Fetch `spec`'s own product chain over the as-at environment window
+ * (`environmentMonths` calendar-month-aligned months ending the month before
+ * `asAtMs`'s — see core/asat.ts's environmentWindow), then re-price
  * `readings` against it via asAtReprice (month-matched, with the heating-tier
- * fallback — see core/asat.ts).
+ * fallback). Uses the exact same window the reprice itself will build, so
+ * the fetch never has stale/mismatched bounds.
  */
 async function buildAsAtResult(
   client: OctopusClient,
@@ -421,13 +423,14 @@ async function buildAsAtResult(
   environmentMonths: number,
   readings: ConsumptionReading[],
 ): Promise<AsAtResult | undefined> {
+  const { fromMs, toMs } = environmentWindow(asAtMs, environmentMonths);
   const merged = await fetchChainForWindow(
     client,
     spec,
     fuel,
     region,
-    new Date(monthsBefore(asAtMs, environmentMonths)).toISOString(),
-    new Date(asAtMs).toISOString(),
+    new Date(fromMs).toISOString(),
+    new Date(toMs).toISOString(),
     "as-at",
   );
   if (!merged) return undefined;
@@ -511,7 +514,7 @@ async function main(): Promise<void> {
   // appears (that's the estimate improving, not instability).
   const asAtDateEnv = process.env.AS_AT_DATE;
   const asAtMs = asAtDateEnv ? Date.parse(asAtDateEnv) : Date.now();
-  const environmentMonths = 13;
+  const environmentMonths = 12;
   console.log(
     `As-at date: ${new Date(asAtMs).toISOString().slice(0, 10)}` +
       (asAtDateEnv ? " (pinned via AS_AT_DATE)" : " (today — set AS_AT_DATE to pin for reproducibility)") +
@@ -767,9 +770,9 @@ async function main(): Promise<void> {
   console.log(
     `\nCaveats: past ≠ future; tariff availability changes (check octopus.energy for what's\n` +
       `open to switch to today); Agile results assume zero behaviour change unless noted; as-at\n` +
-      `reflects the last ${environmentMonths} months of published rates — if the price cap or wholesale\n` +
-      `prices have recently stepped, as-at lags reality until enough new-regime rates accumulate\n` +
-      `to month-match against.\n`,
+      `reflects the last ${environmentMonths} complete calendar months of published rates (the current,\n` +
+      `still-in-progress month is excluded) — if the price cap or wholesale prices have recently\n` +
+      `stepped, as-at lags reality until enough new-regime months accumulate to month-match against.\n`,
   );
 }
 
