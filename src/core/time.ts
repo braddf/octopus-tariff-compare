@@ -75,3 +75,36 @@ export function isPeakHour(hour: number): boolean {
 export function isOvernightHour(hour: number): boolean {
   return hour >= 0 && hour < 7;
 }
+
+/** Local calendar month, 1–12 (year-agnostic — used for season-only matching). */
+export function londonMonth(epochMs: number): number {
+  return Number(londonBucket(epochMs).yearMonth.slice(5, 7));
+}
+
+const halfHourParts = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Europe/London",
+  hour: "2-digit",
+  minute: "2-digit",
+  hour12: false,
+});
+
+const halfHourCache = new Map<number, number>();
+
+/** 0–47: local half-hour-of-day slot (0 = 00:00–00:30, 47 = 23:30–00:00). */
+export function londonHalfHourSlot(epochMs: number): number {
+  const halfHourKey = Math.floor(epochMs / 1_800_000);
+  const cached = halfHourCache.get(halfHourKey);
+  if (cached !== undefined) return cached;
+
+  const parts = halfHourParts.formatToParts(epochMs);
+  let hourStr = "",
+    minStr = "";
+  for (const p of parts) {
+    if (p.type === "hour") hourStr = p.value;
+    else if (p.type === "minute") minStr = p.value;
+  }
+  const hour = hourStr === "24" ? 0 : Number(hourStr);
+  const slot = hour * 2 + (Number(minStr) >= 30 ? 1 : 0);
+  halfHourCache.set(halfHourKey, slot);
+  return slot;
+}

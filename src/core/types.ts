@@ -52,6 +52,8 @@ export interface SimulationResult {
   effectivePencePerKwh: number;
   /** Number of half-hours we could not price (rate gap). Should be 0. */
   unpricedReadings: number;
+  /** Total readings considered, priced or not — denominator for coverage %. */
+  totalReadings: number;
   /** Keyed "YYYY-MM" (Europe/London). */
   monthly: Map<string, MonthlyCost>;
 }
@@ -61,6 +63,9 @@ export interface MonthlyCost {
   unitCostPence: number;
   standingChargePence: number;
   totalPence: number;
+  /** Readings in this month we couldn't price — £0.00 above may mean "no data," not "free." */
+  unpricedReadings: number;
+  totalReadings: number;
 }
 
 /** Consumption profile stats used to explain *why* a tariff wins/loses. */

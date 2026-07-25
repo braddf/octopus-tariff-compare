@@ -9,7 +9,8 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { riskStats, simulateTariff, shiftPeakLoad, standoutDays, usageProfile } from "../core/simulate.ts";
-import type { ConsumptionReading, SimulationResult, TariffRates } from "../core/types.ts";
+import { buildStressRateLookup, stressReplay, type StressWindow } from "../core/stress.ts";
+import type { ConsumptionReading, Fuel, SimulationResult, TariffRates } from "../core/types.ts";
 import { OctopusClient, parseTariffCode, type AccountAgreement } from "./octopus.ts";
 import {
   DEFAULT_ELEC_TARIFFS,
@@ -59,10 +60,19 @@ function padLeft(s: string, width: number): string {
   return s.length >= width ? s : " ".repeat(width - s.length) + s;
 }
 
+/** Below this fraction of readings priced, a headline total is more gap than signal. */
+const MIN_COVERAGE_FOR_TOTAL = 0.95;
+
+function coverage(r: SimulationResult): number {
+  return r.totalReadings > 0 ? 1 - r.unpricedReadings / r.totalReadings : 1;
+}
+
 function printComparisonTable(results: SimulationResult[], baselineIdx = 0): void {
   const base = results[baselineIdx];
-  const header = ["Tariff", "Total", "Unit cost", "Standing", "p/kWh", "vs baseline"];
+  const header = ["Tariff", "Total", "Unit cost", "Standing", "p/kWh", "Coverage", "vs baseline"];
   const rows = results.map((r) => {
+    const cov = coverage(r);
+    const lowCoverage = cov < MIN_COVERAGE_FOR_TOTAL;
     let vsBaseline: string;
     if (r === base) {
       vsBaseline = "—";
@@ -76,10 +86,11 @@ function printComparisonTable(results: SimulationResult[], baselineIdx = 0): voi
     }
     return [
       r.tariff.displayName,
-      gbp(r.totalPence),
-      gbp(r.unitCostPence),
-      gbp(r.standingChargePence),
-      r.effectivePencePerKwh.toFixed(2),
+      lowCoverage ? "low coverage" : gbp(r.totalPence),
+      lowCoverage ? "—" : gbp(r.unitCostPence),
+      lowCoverage ? "—" : gbp(r.standingChargePence),
+      lowCoverage ? "—" : r.effectivePencePerKwh.toFixed(2),
+      pct(cov),
       vsBaseline,
     ];
   });
@@ -106,7 +117,11 @@ function printMonthlyTable(results: SimulationResult[]): void {
     m,
     ...results.map((r) => {
       const mc = r.monthly.get(m);
-      return mc ? gbp(mc.totalPence) : "—";
+      // No entry at all, or entirely unpriced (rate-history gap for this
+      // month) — either way there's no real cost figure to show; "£0.00"
+      // here would misread as "free," not "no data."
+      if (!mc || mc.totalReadings === 0 || mc.unpricedReadings === mc.totalReadings) return "—";
+      return gbp(mc.totalPence);
     }),
   ]);
   const widths = header.map((h, i) => Math.max(h.length, ...rows.map((row) => row[i]!.length)));
@@ -117,10 +132,21 @@ function printMonthlyTable(results: SimulationResult[]): void {
   }
 }
 
-function printRiskTable(results: SimulationResult[], readings: ConsumptionReading[]): void {
+function printRiskTable(
+  results: SimulationResult[],
+  readings: ConsumptionReading[],
+  stressResults: Set<SimulationResult>,
+  stressWindow: StressWindow | undefined,
+): void {
   const header = ["Tariff", "Worst month", "Worst 3mo", "σ/month", "p99 p/kWh", "kWh >40p"];
   const rows = results.map((r) => {
-    const stats = riskStats(r, readings, r.tariff);
+    // A stress-replay result's rates only exist within the stress window's
+    // own date range, so a plain time-based lookup against r.tariff would
+    // miss every reading — use the same (month, slot) mapping stressReplay
+    // used to price it in the first place.
+    const rateAtReading =
+      stressResults.has(r) && stressWindow ? buildStressRateLookup(r.tariff, stressWindow) : undefined;
+    const stats = riskStats(r, readings, r.tariff, 40, rateAtReading);
     return [
       r.tariff.displayName,
       `${gbp(stats.worstMonthPence)} (${stats.worstMonthKey})`,
@@ -240,6 +266,44 @@ async function fetchActualTariff(
   return stitchAgreements(parts, "Actual");
 }
 
+// ------------------------------------------------------------------ stress
+
+/**
+ * Fetch `spec`'s own product chain, but for the stress window's dates rather
+ * than the analysis window, then re-price `readings` against it via
+ * stressReplay (month + half-hour-of-day matching — see core/stress.ts).
+ * Reuses the same tariffRates() fetch + disk cache as every other rate pull.
+ */
+async function buildStressResult(
+  client: OctopusClient,
+  spec: TariffSpec,
+  fuel: Fuel,
+  region: string,
+  window: StressWindow,
+  readings: ConsumptionReading[],
+): Promise<SimulationResult | undefined> {
+  const chain: TariffRates[] = [];
+  for (const code of spec.productCodes) {
+    try {
+      chain.push(
+        await client.tariffRates(
+          code,
+          fuel,
+          region,
+          new Date(window.fromMs).toISOString(),
+          new Date(window.toMs).toISOString(),
+          spec.displayName,
+        ),
+      );
+    } catch (err) {
+      console.error(`  (stress: skipping ${code}: ${(err as Error).message.split("\n")[0]})`);
+    }
+  }
+  if (chain.length === 0) return undefined;
+  const merged = mergeTariffChain(chain, `${spec.displayName} (stress)`);
+  return stressReplay(readings, merged, window);
+}
+
 // ------------------------------------------------------------------ main
 
 async function main(): Promise<void> {
@@ -281,6 +345,28 @@ async function main(): Promise<void> {
     : await client.regionForPostcode(required("POSTCODE"));
 
   console.log(`\nAnalysis window: ${periodFrom} → ${periodTo}   (region ${region})\n`);
+
+  // Stress window: re-price your usual consumption using a *different*
+  // historical rate window's actual rates (see core/stress.ts). Defaults to
+  // the wholesale-crisis peak (Dec 2022–Jan 2023) — verified fetchable for
+  // SVT/Agile/Tracker in region L and, unlike a "recent" window, genuinely
+  // volatile. Set STRESS_FROM=off to disable.
+  const stressFrom = process.env.STRESS_FROM ?? "2022-12-01T00:00:00Z";
+  const stressWindow: StressWindow | undefined =
+    stressFrom === "off"
+      ? undefined
+      : {
+          label: "Wholesale crisis peak (Dec 2022–Jan 2023)",
+          fromMs: Date.parse(stressFrom),
+          toMs: Date.parse(process.env.STRESS_TO ?? "2023-02-01T00:00:00Z"),
+        };
+  if (stressWindow) {
+    console.log(`Stress window: ${stressWindow.label} — set STRESS_FROM=off to disable.\n`);
+  }
+  // Tracks which SimulationResults came from stressReplay (vs central pricing)
+  // so printRiskTable knows to price readings against the stress window's own
+  // (month, slot) mapping rather than a plain time-based lookup.
+  const stressResults = new Set<SimulationResult>();
 
   const elecSpecs: TariffSpec[] = process.env.ELEC_TARIFFS
     ? parseTariffSpecs(process.env.ELEC_TARIFFS, "electricity")
@@ -365,7 +451,22 @@ async function main(): Promise<void> {
     }
     const merged = mergeTariffChain(chain, spec.displayName);
     if (spec.displayName.toLowerCase().includes("agile")) agileTariff = merged;
-    elecResults.push(simulateTariff(elec, merged));
+    const central = simulateTariff(elec, merged);
+    elecResults.push(central);
+
+    if (stressWindow) {
+      const stressed = await buildStressResult(client, spec, "electricity", region, stressWindow, elec);
+      if (stressed) {
+        if (stressed.unpricedReadings === 0 && stressed.totalPence <= central.totalPence) {
+          console.error(
+            `  ⚠ Stress result for ${spec.displayName} isn't worse than central — check the stress ` +
+              `window's product coverage before trusting it.`,
+          );
+        }
+        elecResults.push(stressed);
+        stressResults.add(stressed);
+      }
+    }
   }
 
   console.log(`═══ Electricity: what the last ${profile.days} days would have cost ═══`);
@@ -375,7 +476,7 @@ async function main(): Promise<void> {
   printMonthlyTable(elecResults);
 
   console.log(`\n═══ Electricity: risk (spread of outcomes, not just the mean) ═══`);
-  printRiskTable(elecResults, elec);
+  printRiskTable(elecResults, elec, stressResults, stressWindow);
   console.log();
   printStandoutDays(elec, elecResults);
 
@@ -448,7 +549,22 @@ async function main(): Promise<void> {
           }
         }
         if (chain.length === 0) continue;
-        gasResults.push(simulateTariff(gas, mergeTariffChain(chain, spec.displayName)));
+        const central = simulateTariff(gas, mergeTariffChain(chain, spec.displayName));
+        gasResults.push(central);
+
+        if (stressWindow) {
+          const stressed = await buildStressResult(client, spec, "gas", region, stressWindow, gas);
+          if (stressed) {
+            if (stressed.unpricedReadings === 0 && stressed.totalPence <= central.totalPence) {
+              console.error(
+                `  ⚠ Stress result for ${spec.displayName} isn't worse than central — check the stress ` +
+                  `window's product coverage before trusting it.`,
+              );
+            }
+            gasResults.push(stressed);
+            stressResults.add(stressed);
+          }
+        }
       }
 
       console.log(`\n═══ Gas: what the same window would have cost ═══`);
@@ -457,7 +573,7 @@ async function main(): Promise<void> {
       printMonthlyTable(gasResults);
 
       console.log(`\n═══ Gas: risk (spread of outcomes, not just the mean) ═══`);
-      printRiskTable(gasResults, gas);
+      printRiskTable(gasResults, gas, stressResults, stressWindow);
       console.log();
       printStandoutDays(gas, gasResults);
     }

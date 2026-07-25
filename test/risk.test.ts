@@ -32,7 +32,7 @@ function flatTariff(name: string, pencePerKwh: number, standingPence = 0): Tarif
 function monthly(entries: Record<string, number>): Map<string, MonthlyCost> {
   const m = new Map<string, MonthlyCost>();
   for (const [key, totalPence] of Object.entries(entries)) {
-    m.set(key, { kwh: 0, unitCostPence: totalPence, standingChargePence: 0, totalPence });
+    m.set(key, { kwh: 0, unitCostPence: totalPence, standingChargePence: 0, totalPence, unpricedReadings: 0, totalReadings: 0 });
   }
   return m;
 }
@@ -46,6 +46,7 @@ function fakeResult(tariff: TariffRates, monthEntries: Record<string, number>): 
     totalPence: 0,
     effectivePencePerKwh: 0,
     unpricedReadings: 0,
+    totalReadings: 0,
     monthly: monthly(monthEntries),
   };
 }

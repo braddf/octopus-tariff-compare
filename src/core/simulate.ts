@@ -45,7 +45,7 @@ export function simulateTariff(
   const monthOf = (key: string): MonthlyCost => {
     let m = monthly.get(key);
     if (!m) {
-      m = { kwh: 0, unitCostPence: 0, standingChargePence: 0, totalPence: 0 };
+      m = { kwh: 0, unitCostPence: 0, standingChargePence: 0, totalPence: 0, unpricedReadings: 0, totalReadings: 0 };
       monthly.set(key, m);
     }
     return m;
@@ -56,10 +56,12 @@ export function simulateTariff(
     const { yearMonth } = londonBucket(r.startMs);
     const m = monthOf(yearMonth);
     m.kwh += r.kwh;
+    m.totalReadings += 1;
     totalKwh += r.kwh;
     daysSeen.add(londonDateKey(r.startMs));
     if (rate === undefined) {
       unpriced += 1;
+      m.unpricedReadings += 1;
       continue;
     }
     const cost = r.kwh * rate.pencePerUnitIncVat;
@@ -92,6 +94,7 @@ export function simulateTariff(
     totalPence,
     effectivePencePerKwh: totalKwh > 0 ? unitCostPence / totalKwh : 0,
     unpricedReadings: unpriced,
+    totalReadings: readings.length,
     monthly,
   };
 }
@@ -210,6 +213,14 @@ export function riskStats(
   readings: ConsumptionReading[],
   tariff: TariffRates,
   highRateThresholdPence = 40,
+  /**
+   * Per-reading rate lookup. Defaults to a plain time-based rateAt() against
+   * `tariff`, which is correct for a normally-priced result but wrong for a
+   * stress-replay result — there, a reading's real date falls outside the
+   * stress window's own date range, so every lookup would miss. Pass
+   * `buildStressRateLookup(tariff, window)` (core/stress.ts) for those.
+   */
+  rateAtReading: (epochMs: number) => RateInterval | undefined = (ms) => rateAt(tariff.unitRates, ms),
 ): RiskStats {
   const months = [...result.monthly.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   if (months.length === 0) throw new Error("riskStats requires at least one priced month");
@@ -251,7 +262,7 @@ export function riskStats(
     const rates: number[] = [];
     let kwhAbove = 0;
     for (const r of readings) {
-      const rate = rateAt(tariff.unitRates, r.startMs);
+      const rate = rateAtReading(r.startMs);
       if (rate === undefined) continue;
       rates.push(rate.pencePerUnitIncVat);
       if (rate.pencePerUnitIncVat > highRateThresholdPence) kwhAbove += r.kwh;
