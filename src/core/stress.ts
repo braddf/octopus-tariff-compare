@@ -22,7 +22,7 @@ export interface StressWindow {
 
 const HALF_HOUR_MS = 30 * 60 * 1000;
 
-function slotKey(month: number, slot: number): string {
+export function slotKey(month: number, slot: number): string {
   return `${month}-${slot}`;
 }
 
@@ -32,8 +32,13 @@ function slotKey(month: number, slot: number): string {
  * one occurrence) is what makes multi-day/multi-year windows behave sensibly
  * without a separate tiling step: every "January, 18:00" half-hour in the
  * window contributes to one smoothed "January 18:00" stress rate.
+ *
+ * Exported for reuse by core/asat.ts: a 12-13 month "as-at" window contains
+ * each calendar month at most once, so the same averaging degenerates to
+ * "the one real occurrence" — the "most recent equivalent-month" card §1
+ * needs, with no separate implementation required.
  */
-function buildUnitRateTable(tariff: TariffRates, window: StressWindow): Map<string, number> {
+export function buildUnitRateTable(tariff: TariffRates, window: StressWindow): Map<string, number> {
   const sums = new Map<string, { total: number; count: number }>();
   for (let t = window.fromMs; t < window.toMs; t += HALF_HOUR_MS) {
     const rate = rateAt(tariff.unitRates, t);
@@ -53,7 +58,7 @@ function buildUnitRateTable(tariff: TariffRates, window: StressWindow): Map<stri
 }
 
 /** Average standing charge per calendar month, across every local day in the window. */
-function buildStandingChargeTable(tariff: TariffRates, window: StressWindow): Map<number, number> {
+export function buildStandingChargeTable(tariff: TariffRates, window: StressWindow): Map<number, number> {
   const sums = new Map<number, { total: number; count: number }>();
   const seenDays = new Set<string>();
   for (let t = window.fromMs; t < window.toMs; t += HALF_HOUR_MS) {

@@ -81,6 +81,40 @@ export function londonMonth(epochMs: number): number {
   return Number(londonBucket(epochMs).yearMonth.slice(5, 7));
 }
 
+export type HeatingTier = "deep-winter" | "shoulder" | "summer";
+
+const HEATING_TIER_BY_MONTH: Record<number, HeatingTier> = {
+  12: "deep-winter",
+  1: "deep-winter",
+  2: "deep-winter",
+  3: "shoulder",
+  4: "shoulder",
+  10: "shoulder",
+  11: "shoulder",
+  5: "summer",
+  6: "summer",
+  7: "summer",
+  8: "summer",
+  9: "summer",
+};
+
+/** Coldest-to-hottest ordering of UK calendar months by typical heating demand. */
+const HEATING_RANK_ORDER = [1, 2, 12, 3, 11, 4, 10, 5, 9, 6, 8, 7];
+
+/**
+ * Position (0 = coldest) in a heating-demand ordering, for measuring
+ * seasonal-fallback distance. Deliberately NOT abs(m1 - m2): that metric
+ * calls Jan/Dec "11 apart" when they're climatically adjacent.
+ */
+export function heatingRank(month: number): number {
+  return HEATING_RANK_ORDER.indexOf(month);
+}
+
+/** Coarse heating-demand band. A fallback is only "quiet" within one tier. */
+export function heatingTier(month: number): HeatingTier {
+  return HEATING_TIER_BY_MONTH[month]!;
+}
+
 const halfHourParts = new Intl.DateTimeFormat("en-GB", {
   timeZone: "Europe/London",
   hour: "2-digit",

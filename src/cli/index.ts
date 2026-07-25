@@ -10,7 +10,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { assessCoverage, riskStats, simulateTariff, shiftPeakLoad, standoutDays, usageProfile } from "../core/simulate.ts";
 import { buildStressRateLookup, stressReplay, type StressWindow } from "../core/stress.ts";
-import type { ConsumptionReading, Fuel, SimulationResult, TariffRates } from "../core/types.ts";
+import { asAtReprice, buildAsAtRateLookup, monthsBefore, type AsAtResult } from "../core/asat.ts";
+import type { ConsumptionReading, Fuel, RateInterval, SimulationResult, TariffRates } from "../core/types.ts";
 import { OctopusClient, parseTariffCode, type AccountAgreement } from "./octopus.ts";
 import {
   DEFAULT_ELEC_TARIFFS,
@@ -141,21 +142,22 @@ function printMonthlyTable(results: SimulationResult[]): void {
   }
 }
 
+/**
+ * Maps a "special-pricing" SimulationResult (stress or as-at) to the
+ * per-reading rate lookup that reproduces how it was priced — needed
+ * wherever riskStats re-walks readings against r.tariff, since a plain
+ * time-based lookup only works for a normally-priced (central) result.
+ */
+type SpecialRateLookups = Map<SimulationResult, (epochMs: number) => RateInterval | undefined>;
+
 function printRiskTable(
   results: SimulationResult[],
   readings: ConsumptionReading[],
-  stressResults: Set<SimulationResult>,
-  stressWindow: StressWindow | undefined,
+  specialRateLookups: SpecialRateLookups,
 ): void {
   const header = ["Tariff", "Worst month", "Worst 3mo", "σ/month", "p99 p/kWh", "kWh >40p"];
   const rows = results.map((r) => {
-    // A stress-replay result's rates only exist within the stress window's
-    // own date range, so a plain time-based lookup against r.tariff would
-    // miss every reading — use the same (month, slot) mapping stressReplay
-    // used to price it in the first place.
-    const rateAtReading =
-      stressResults.has(r) && stressWindow ? buildStressRateLookup(r.tariff, stressWindow) : undefined;
-    const stats = riskStats(r, readings, r.tariff, 40, rateAtReading);
+    const stats = riskStats(r, readings, r.tariff, 40, specialRateLookups.get(r));
     return [
       r.tariff.displayName,
       `${gbp(stats.worstMonthPence)} (${stats.worstMonthKey})`,
@@ -190,6 +192,80 @@ function printStandoutDays(readings: ConsumptionReading[], results: SimulationRe
         `on ${g.bestAlternative} it'd have been ${gbp(g.bestAlternativePence)} — a ${gbp(g.gapPence)} gap.`,
     );
   }
+}
+
+interface FixOrFloatEntry {
+  asAt?: AsAtResult;
+  stress?: SimulationResult;
+}
+
+/**
+ * The headline "fix or float" view (SPEC-v0.2-risk.md CLI wiring): as-at now
+ * vs stress, side by side, per tariff. The insurance value of a fix is the
+ * gap between where it sits (flat across both) and where the volatile
+ * tariffs land under stress.
+ *
+ * A stress window only ever covers the calendar months it spans (2 for the
+ * default crisis window), so it can never be a valid *annual* total —
+ * scaling it up would be exactly the fake-scaling §D refuses to do. The
+ * Stress column is therefore refused (same "insufficient data" convention as
+ * assessCoverage) whenever the result isn't fully priced, and the honest,
+ * always-comparable numbers are the worst-single-month lines underneath.
+ */
+function printFixOrFloatTable(
+  entries: Map<string, FixOrFloatEntry>,
+  readings: ConsumptionReading[],
+  specialRateLookups: SpecialRateLookups,
+  stressLabel: string,
+): void {
+  console.log(`\n═══ Fix-or-float: as-at now vs stress ═══`);
+  const header = ["Tariff", "As-at now", `Stress (${stressLabel})`, "Δ (risk)"];
+  const rows: string[][] = [];
+  let worstAsAt: { name: string; pence: number; monthKey: string } | undefined;
+  let worstStress: { name: string; pence: number; monthKey: string } | undefined;
+
+  for (const [name, { asAt, stress }] of entries) {
+    const asAtOk = asAt !== undefined && assessCoverage(asAt).annualisable;
+    const stressOk = stress !== undefined && stress.unpricedReadings === 0;
+    rows.push([
+      name,
+      asAtOk ? gbp(asAt!.totalPence) : "insufficient data",
+      stressOk ? gbp(stress!.totalPence) : "insufficient data",
+      asAtOk && stressOk ? gbp(stress!.totalPence - asAt!.totalPence) : "—",
+    ]);
+
+    if (asAt) {
+      const stats = riskStats(asAt, readings, asAt.tariff, 40, specialRateLookups.get(asAt));
+      if (!worstAsAt || stats.worstMonthPence > worstAsAt.pence) {
+        worstAsAt = { name, pence: stats.worstMonthPence, monthKey: stats.worstMonthKey };
+      }
+    }
+    if (stress) {
+      const stats = riskStats(stress, readings, stress.tariff, 40, specialRateLookups.get(stress));
+      if (!worstStress || stats.worstMonthPence > worstStress.pence) {
+        worstStress = { name, pence: stats.worstMonthPence, monthKey: stats.worstMonthKey };
+      }
+    }
+  }
+
+  const widths = header.map((h, i) => Math.max(h.length, ...rows.map((row) => row[i]!.length)));
+  console.log(header.map((h, i) => pad(h, widths[i]!)).join("  "));
+  console.log(widths.map((w) => "─".repeat(w)).join("  "));
+  for (const row of rows) {
+    console.log(row.map((cell, i) => (i === 0 ? pad(cell, widths[i]!) : padLeft(cell, widths[i]!))).join("  "));
+  }
+  console.log();
+  if (worstAsAt) {
+    console.log(`Worst single as-at month:  ${gbp(worstAsAt.pence)} (${worstAsAt.name}, ${worstAsAt.monthKey})`);
+  }
+  if (worstStress) {
+    console.log(`Worst single stress month: ${gbp(worstStress.pence)} (${worstStress.name}, ${worstStress.monthKey})`);
+  }
+  console.log(
+    `(Stress total is refused as an annual figure — a stress window only ever covers the\n` +
+      ` calendar months it spans; the worst-month lines above are the honest comparison.\n` +
+      ` Both assume no behaviour change and this household's actual weather-year.)`,
+  );
 }
 
 // ------------------------------------------------------------- live catalogue
@@ -275,13 +351,39 @@ async function fetchActualTariff(
   return stitchAgreements(parts, "Actual");
 }
 
-// ------------------------------------------------------------------ stress
+// ------------------------------------------------------------------ stress / as-at
+
+/**
+ * Fetch `spec`'s own product chain over an arbitrary window (not the
+ * analysis window) and merge it — the shared fetch step behind both stress
+ * replay and as-at repricing. Reuses the same tariffRates() fetch + disk
+ * cache as every other rate pull.
+ */
+async function fetchChainForWindow(
+  client: OctopusClient,
+  spec: TariffSpec,
+  fuel: Fuel,
+  region: string,
+  fromIso: string,
+  toIso: string,
+  logPrefix: string,
+): Promise<TariffRates | undefined> {
+  const chain: TariffRates[] = [];
+  for (const code of spec.productCodes) {
+    try {
+      chain.push(await client.tariffRates(code, fuel, region, fromIso, toIso, spec.displayName));
+    } catch (err) {
+      console.error(`  (${logPrefix}: skipping ${code}: ${(err as Error).message.split("\n")[0]})`);
+    }
+  }
+  if (chain.length === 0) return undefined;
+  return mergeTariffChain(chain, spec.displayName);
+}
 
 /**
  * Fetch `spec`'s own product chain, but for the stress window's dates rather
  * than the analysis window, then re-price `readings` against it via
  * stressReplay (month + half-hour-of-day matching — see core/stress.ts).
- * Reuses the same tariffRates() fetch + disk cache as every other rate pull.
  */
 async function buildStressResult(
   client: OctopusClient,
@@ -291,26 +393,56 @@ async function buildStressResult(
   window: StressWindow,
   readings: ConsumptionReading[],
 ): Promise<SimulationResult | undefined> {
-  const chain: TariffRates[] = [];
-  for (const code of spec.productCodes) {
-    try {
-      chain.push(
-        await client.tariffRates(
-          code,
-          fuel,
-          region,
-          new Date(window.fromMs).toISOString(),
-          new Date(window.toMs).toISOString(),
-          spec.displayName,
-        ),
-      );
-    } catch (err) {
-      console.error(`  (stress: skipping ${code}: ${(err as Error).message.split("\n")[0]})`);
-    }
+  const merged = await fetchChainForWindow(
+    client,
+    spec,
+    fuel,
+    region,
+    new Date(window.fromMs).toISOString(),
+    new Date(window.toMs).toISOString(),
+    "stress",
+  );
+  if (!merged) return undefined;
+  return stressReplay(readings, { ...merged, displayName: `${spec.displayName} (stress)` }, window);
+}
+
+/**
+ * Fetch `spec`'s own product chain over the as-at environment window (most
+ * recent `environmentMonths` months ending at `asAtMs`), then re-price
+ * `readings` against it via asAtReprice (month-matched, with the heating-tier
+ * fallback — see core/asat.ts).
+ */
+async function buildAsAtResult(
+  client: OctopusClient,
+  spec: TariffSpec,
+  fuel: Fuel,
+  region: string,
+  asAtMs: number,
+  environmentMonths: number,
+  readings: ConsumptionReading[],
+): Promise<AsAtResult | undefined> {
+  const merged = await fetchChainForWindow(
+    client,
+    spec,
+    fuel,
+    region,
+    new Date(monthsBefore(asAtMs, environmentMonths)).toISOString(),
+    new Date(asAtMs).toISOString(),
+    "as-at",
+  );
+  if (!merged) return undefined;
+  return asAtReprice(readings, { ...merged, displayName: `${spec.displayName} (as-at)` }, { asAtMs, environmentMonths });
+}
+
+/** Print any seasonal-fallback notes an as-at result picked up, deduplicated by wording. */
+function printAsAtNotes(result: AsAtResult): void {
+  const quiet = new Set<string>();
+  const refused = new Set<string>();
+  for (const note of result.monthNotes.values()) {
+    (note.type === "quiet-fallback" ? quiet : refused).add(note.detail);
   }
-  if (chain.length === 0) return undefined;
-  const merged = mergeTariffChain(chain, `${spec.displayName} (stress)`);
-  return stressReplay(readings, merged, window);
+  for (const detail of quiet) console.log(`  ℹ  ${result.tariff.displayName}: ${detail}`);
+  for (const detail of refused) console.log(`  ⚠  ${result.tariff.displayName}: ${detail}`);
 }
 
 // ------------------------------------------------------------------ main
@@ -372,10 +504,24 @@ async function main(): Promise<void> {
   if (stressWindow) {
     console.log(`Stress window: ${stressWindow.label} — set STRESS_FROM=off to disable.\n`);
   }
-  // Tracks which SimulationResults came from stressReplay (vs central pricing)
-  // so printRiskTable knows to price readings against the stress window's own
-  // (month, slot) mapping rather than a plain time-based lookup.
-  const stressResults = new Set<SimulationResult>();
+
+  // As-at environment: re-price consumption on the most recent equivalent-
+  // month rates (see core/asat.ts). AS_AT_DATE pins it for reproducibility;
+  // defaults to now, which is expected to drift run-to-run as new rate data
+  // appears (that's the estimate improving, not instability).
+  const asAtDateEnv = process.env.AS_AT_DATE;
+  const asAtMs = asAtDateEnv ? Date.parse(asAtDateEnv) : Date.now();
+  const environmentMonths = 13;
+  console.log(
+    `As-at date: ${new Date(asAtMs).toISOString().slice(0, 10)}` +
+      (asAtDateEnv ? " (pinned via AS_AT_DATE)" : " (today — set AS_AT_DATE to pin for reproducibility)") +
+      "\n",
+  );
+
+  // Per-result rate lookups for stress/as-at rows, keyed by the exact
+  // SimulationResult object — riskStats needs these to re-walk readings the
+  // same way stressReplay/asAtReprice priced them (see printRiskTable).
+  const specialRateLookups: SpecialRateLookups = new Map();
 
   const elecSpecs: TariffSpec[] = process.env.ELEC_TARIFFS
     ? parseTariffSpecs(process.env.ELEC_TARIFFS, "electricity")
@@ -442,6 +588,7 @@ async function main(): Promise<void> {
     else console.error("  ⚠ No usable electricity agreements in the window; falling back to first tariff as baseline.");
   }
   let agileTariff: TariffRates | undefined;
+  const elecFixOrFloat = new Map<string, FixOrFloatEntry>();
   for (const spec of elecSpecs) {
     console.log(`Pricing ${spec.displayName}…`);
     const chain: TariffRates[] = [];
@@ -462,6 +609,8 @@ async function main(): Promise<void> {
     if (spec.displayName.toLowerCase().includes("agile")) agileTariff = merged;
     const central = simulateTariff(elec, merged);
     elecResults.push(central);
+    const fixOrFloat: FixOrFloatEntry = {};
+    elecFixOrFloat.set(spec.displayName, fixOrFloat);
 
     if (stressWindow) {
       const stressed = await buildStressResult(client, spec, "electricity", region, stressWindow, elec);
@@ -473,8 +622,17 @@ async function main(): Promise<void> {
           );
         }
         elecResults.push(stressed);
-        stressResults.add(stressed);
+        specialRateLookups.set(stressed, buildStressRateLookup(stressed.tariff, stressWindow));
+        fixOrFloat.stress = stressed;
       }
+    }
+
+    const asAt = await buildAsAtResult(client, spec, "electricity", region, asAtMs, environmentMonths, elec);
+    if (asAt) {
+      elecResults.push(asAt);
+      specialRateLookups.set(asAt, buildAsAtRateLookup(asAt.tariff, { asAtMs, environmentMonths }));
+      printAsAtNotes(asAt);
+      fixOrFloat.asAt = asAt;
     }
   }
 
@@ -485,9 +643,11 @@ async function main(): Promise<void> {
   printMonthlyTable(elecResults);
 
   console.log(`\n═══ Electricity: risk (spread of outcomes, not just the mean) ═══`);
-  printRiskTable(elecResults, elec, stressResults, stressWindow);
+  printRiskTable(elecResults, elec, specialRateLookups);
   console.log();
   printStandoutDays(elec, elecResults);
+
+  if (stressWindow) printFixOrFloatTable(elecFixOrFloat, elec, specialRateLookups, stressWindow.label);
 
   // Optional validation against the tariff you were actually on.
   if (process.env.CURRENT_ELEC_PRODUCT) {
@@ -547,6 +707,7 @@ async function main(): Promise<void> {
         if (actual) gasResults.push(simulateTariff(gas, actual));
         else console.error("  ⚠ No usable gas agreements in the window; falling back to first tariff as baseline.");
       }
+      const gasFixOrFloat = new Map<string, FixOrFloatEntry>();
       for (const spec of gasSpecs) {
         console.log(`Pricing ${spec.displayName}…`);
         const chain: TariffRates[] = [];
@@ -560,6 +721,8 @@ async function main(): Promise<void> {
         if (chain.length === 0) continue;
         const central = simulateTariff(gas, mergeTariffChain(chain, spec.displayName));
         gasResults.push(central);
+        const fixOrFloat: FixOrFloatEntry = {};
+        gasFixOrFloat.set(spec.displayName, fixOrFloat);
 
         if (stressWindow) {
           const stressed = await buildStressResult(client, spec, "gas", region, stressWindow, gas);
@@ -571,8 +734,17 @@ async function main(): Promise<void> {
               );
             }
             gasResults.push(stressed);
-            stressResults.add(stressed);
+            specialRateLookups.set(stressed, buildStressRateLookup(stressed.tariff, stressWindow));
+            fixOrFloat.stress = stressed;
           }
+        }
+
+        const asAt = await buildAsAtResult(client, spec, "gas", region, asAtMs, environmentMonths, gas);
+        if (asAt) {
+          gasResults.push(asAt);
+          specialRateLookups.set(asAt, buildAsAtRateLookup(asAt.tariff, { asAtMs, environmentMonths }));
+          printAsAtNotes(asAt);
+          fixOrFloat.asAt = asAt;
         }
       }
 
@@ -582,9 +754,11 @@ async function main(): Promise<void> {
       printMonthlyTable(gasResults);
 
       console.log(`\n═══ Gas: risk (spread of outcomes, not just the mean) ═══`);
-      printRiskTable(gasResults, gas, stressResults, stressWindow);
+      printRiskTable(gasResults, gas, specialRateLookups);
       console.log();
       printStandoutDays(gas, gasResults);
+
+      if (stressWindow) printFixOrFloatTable(gasFixOrFloat, gas, specialRateLookups, stressWindow.label);
     }
   } else {
     console.log(`\n(Gas skipped — set GAS_MPRN and GAS_SERIAL to include it.)`);
