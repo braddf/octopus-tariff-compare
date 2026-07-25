@@ -20,7 +20,28 @@
  */
 
 import type { ConsumptionReading, MonthlyCost, RateInterval, SimulationResult, TariffRates } from "./types.ts";
-import { heatingRank, heatingTier, londonBucket, londonDateKey, londonHalfHourSlot, londonMonth } from "./time.ts";
+import {
+  heatingRank,
+  heatingTier,
+  londonBucket,
+  londonDateKey,
+  londonHalfHourSlot,
+  londonMonth,
+  type HeatingTier,
+} from "./time.ts";
+
+/** Human-readable name for the tier a fallback actually matched — the whole
+ * point of the note is honesty about what it fell back to. */
+function tierLabel(tier: HeatingTier): string {
+  switch (tier) {
+    case "deep-winter":
+      return "cold-month";
+    case "shoulder":
+      return "shoulder-season";
+    case "summer":
+      return "warm-month";
+  }
+}
 import { buildStandingChargeTable, buildUnitRateTable, slotKey, type StressWindow } from "./stress.ts";
 
 export interface RepriceOptions {
@@ -182,7 +203,7 @@ export function asAtReprice(
         if (rate !== undefined && !monthNotes.has(yearMonth)) {
           monthNotes.set(yearMonth, {
             type: "quiet-fallback",
-            detail: `${noteMonthName(month)} priced on ${noteMonthName(fallbackMonth)} rates — nearest cold/warm-month data for this product`,
+            detail: `${noteMonthName(month)} priced on ${noteMonthName(fallbackMonth)} rates — nearest ${tierLabel(heatingTier(fallbackMonth))} data for this product`,
           });
         }
       } else if (!monthNotes.has(yearMonth)) {

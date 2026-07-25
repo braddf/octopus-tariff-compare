@@ -766,7 +766,10 @@ async function main(): Promise<void> {
 
   console.log(
     `\nCaveats: past ≠ future; tariff availability changes (check octopus.energy for what's\n` +
-      `open to switch to today); Agile results assume zero behaviour change unless noted.\n`,
+      `open to switch to today); Agile results assume zero behaviour change unless noted; as-at\n` +
+      `reflects the last ${environmentMonths} months of published rates — if the price cap or wholesale\n` +
+      `prices have recently stepped, as-at lags reality until enough new-regime rates accumulate\n` +
+      `to month-match against.\n`,
   );
 }
 

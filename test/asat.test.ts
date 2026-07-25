@@ -102,6 +102,7 @@ describe("asAtReprice", () => {
     const note = result.monthNotes.get("2024-02");
     expect(note?.type).toBe("quiet-fallback");
     expect(note?.detail).toMatch(/December/);
+    expect(note?.detail).toMatch(/cold-month/); // names the tier actually matched, not a generic "cold/warm"
   });
 
   it("refuses and leaves unpriced when only an out-of-band month is available (Apr for a Jan reading)", () => {
