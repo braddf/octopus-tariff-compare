@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { assessCoverage, rateAt, simulateTariff, shiftPeakLoad, usageProfile } from "../src/core/simulate.ts";
+import {
+  assessCoverage,
+  isFlatRateTariff,
+  rateAt,
+  simulateTariff,
+  shiftPeakLoad,
+  toOpenEndedFlatTariff,
+  usageProfile,
+} from "../src/core/simulate.ts";
 import type { ConsumptionReading, RateInterval, TariffRates } from "../src/core/types.ts";
 
 const HH = 30 * 60 * 1000;
@@ -155,5 +163,48 @@ describe("assessCoverage", () => {
     expect(cov.monthsWithData).toBe(1);
     expect(cov.monthsFullyPriced).toBe(0);
     expect(cov.annualisable).toBe(false);
+  });
+});
+
+describe("isFlatRateTariff / toOpenEndedFlatTariff", () => {
+  /** A fixed-term product as the API actually returns it: one rate, valid
+   * only from its launch date (not from time zero) with no end date. */
+  function fixedTariff(pencePerKwh: number, standingPence: number, launchIso: string): TariffRates {
+    const launchMs = Date.parse(launchIso);
+    const iv: RateInterval = { validFromMs: launchMs, validToMs: Number.POSITIVE_INFINITY, pencePerUnitIncVat: pencePerKwh };
+    return {
+      productCode: "OE-FIX-TEST",
+      tariffCode: "E-1R-OE-FIX-TEST-K",
+      fuel: "electricity",
+      displayName: "12M Fixed",
+      unitRates: [iv],
+      standingCharges: [{ ...iv, pencePerUnitIncVat: standingPence }],
+    };
+  }
+
+  it("recognises a single-rate, single-standing-charge tariff as flat", () => {
+    expect(isFlatRateTariff(fixedTariff(25, 50, "2026-07-18T00:00:00Z"))).toBe(true);
+  });
+
+  it("does not treat a multi-rate (TOU or history-of-changes) tariff as flat", () => {
+    const tariff = fixedTariff(25, 50, "2026-07-18T00:00:00Z");
+    tariff.unitRates = [...tariff.unitRates, { validFromMs: 0, validToMs: 1, pencePerUnitIncVat: 10 }];
+    expect(isFlatRateTariff(tariff)).toBe(false);
+  });
+
+  it("prices readings from long before the tariff's launch date once widened — the whole point of the fast path", () => {
+    // Real bug this guards: a fixed product launched July 2026 has only one
+    // rate row (valid_from = launch), so a plain rateAt() against it leaves
+    // every older reading unpriced — even though the published rate is a
+    // flat quote that should apply to the whole comparison window.
+    const tariff = fixedTariff(25, 50, "2026-07-18T00:00:00Z");
+    const r = readings("2024-01-10T10:00:00Z", [2, 2]); // two years before launch
+    const narrow = simulateTariff(r, tariff);
+    expect(narrow.unpricedReadings).toBe(2); // confirms the bug exists without the fast path
+
+    const widened = simulateTariff(r, toOpenEndedFlatTariff(tariff));
+    expect(widened.unpricedReadings).toBe(0);
+    expect(widened.unitCostPence).toBeCloseTo(2 * 25 + 2 * 25, 5);
+    expect(widened.standingChargePence).toBeCloseTo(50, 5); // one day seen
   });
 });

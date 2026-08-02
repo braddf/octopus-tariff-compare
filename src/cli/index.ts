@@ -8,7 +8,16 @@
  */
 
 import { existsSync, readFileSync } from "node:fs";
-import { assessCoverage, riskStats, simulateTariff, shiftPeakLoad, standoutDays, usageProfile } from "../core/simulate.ts";
+import {
+  assessCoverage,
+  isFlatRateTariff,
+  riskStats,
+  simulateTariff,
+  shiftPeakLoad,
+  standoutDays,
+  toOpenEndedFlatTariff,
+  usageProfile,
+} from "../core/simulate.ts";
 import { buildStressRateLookup, stressReplay, type StressWindow } from "../core/stress.ts";
 import { asAtReprice, buildAsAtRateLookup, environmentWindow, type AsAtResult } from "../core/asat.ts";
 import type { ConsumptionReading, Fuel, RateInterval, SimulationResult, TariffRates } from "../core/types.ts";
@@ -437,6 +446,32 @@ async function buildAsAtResult(
   return asAtReprice(readings, { ...merged, displayName: `${spec.displayName} (as-at)` }, { asAtMs, environmentMonths });
 }
 
+/**
+ * Fixed-term products publish exactly one unit rate and one standing charge
+ * for their whole term — no seasonal variation to month-match (asAtReprice)
+ * or replay against a different historical window (stressReplay), so
+ * stress and as-at collapse to the same flat projection as central. Skips
+ * the separate rate-window fetches entirely: there's nothing they'd add,
+ * and both would otherwise come back empty for a tariff that launched after
+ * a stress/as-at window it predates (see FOLLOWUP: fixed-rate fast path).
+ */
+function buildFixedResults(
+  readings: ConsumptionReading[],
+  effectiveTariff: TariffRates,
+  spec: TariffSpec,
+  includeStress: boolean,
+): { central: SimulationResult; stress?: SimulationResult; asAt: AsAtResult } {
+  const central = simulateTariff(readings, effectiveTariff);
+  const stress = includeStress
+    ? simulateTariff(readings, { ...effectiveTariff, displayName: `${spec.displayName} (stress)` })
+    : undefined;
+  const asAt: AsAtResult = {
+    ...simulateTariff(readings, { ...effectiveTariff, displayName: `${spec.displayName} (as-at)` }),
+    monthNotes: new Map(),
+  };
+  return { central, stress, asAt };
+}
+
 /** Print any seasonal-fallback notes an as-at result picked up, deduplicated by wording. */
 function printAsAtNotes(result: AsAtResult): void {
   const quiet = new Set<string>();
@@ -610,32 +645,44 @@ async function main(): Promise<void> {
     }
     const merged = mergeTariffChain(chain, spec.displayName);
     if (spec.displayName.toLowerCase().includes("agile")) agileTariff = merged;
-    const central = simulateTariff(elec, merged);
+    const flat = isFlatRateTariff(merged);
+    const effectiveTariff = flat ? toOpenEndedFlatTariff(merged) : merged;
+    const central = simulateTariff(elec, effectiveTariff);
     elecResults.push(central);
     const fixOrFloat: FixOrFloatEntry = {};
     elecFixOrFloat.set(spec.displayName, fixOrFloat);
 
-    if (stressWindow) {
-      const stressed = await buildStressResult(client, spec, "electricity", region, stressWindow, elec);
-      if (stressed) {
-        if (stressed.unpricedReadings === 0 && stressed.totalPence <= central.totalPence) {
-          console.error(
-            `  ⚠ Stress result for ${spec.displayName} isn't worse than central — check the stress ` +
-              `window's product coverage before trusting it.`,
-          );
-        }
-        elecResults.push(stressed);
-        specialRateLookups.set(stressed, buildStressRateLookup(stressed.tariff, stressWindow));
-        fixOrFloat.stress = stressed;
+    if (flat) {
+      const fixed = buildFixedResults(elec, effectiveTariff, spec, stressWindow !== undefined);
+      if (fixed.stress) {
+        elecResults.push(fixed.stress);
+        fixOrFloat.stress = fixed.stress;
       }
-    }
+      elecResults.push(fixed.asAt);
+      fixOrFloat.asAt = fixed.asAt;
+    } else {
+      if (stressWindow) {
+        const stressed = await buildStressResult(client, spec, "electricity", region, stressWindow, elec);
+        if (stressed) {
+          if (stressed.unpricedReadings === 0 && stressed.totalPence <= central.totalPence) {
+            console.error(
+              `  ⚠ Stress result for ${spec.displayName} isn't worse than central — check the stress ` +
+                `window's product coverage before trusting it.`,
+            );
+          }
+          elecResults.push(stressed);
+          specialRateLookups.set(stressed, buildStressRateLookup(stressed.tariff, stressWindow));
+          fixOrFloat.stress = stressed;
+        }
+      }
 
-    const asAt = await buildAsAtResult(client, spec, "electricity", region, asAtMs, environmentMonths, elec);
-    if (asAt) {
-      elecResults.push(asAt);
-      specialRateLookups.set(asAt, buildAsAtRateLookup(asAt.tariff, { asAtMs, environmentMonths }));
-      printAsAtNotes(asAt);
-      fixOrFloat.asAt = asAt;
+      const asAt = await buildAsAtResult(client, spec, "electricity", region, asAtMs, environmentMonths, elec);
+      if (asAt) {
+        elecResults.push(asAt);
+        specialRateLookups.set(asAt, buildAsAtRateLookup(asAt.tariff, { asAtMs, environmentMonths }));
+        printAsAtNotes(asAt);
+        fixOrFloat.asAt = asAt;
+      }
     }
   }
 
@@ -722,32 +769,45 @@ async function main(): Promise<void> {
           }
         }
         if (chain.length === 0) continue;
-        const central = simulateTariff(gas, mergeTariffChain(chain, spec.displayName));
+        const merged = mergeTariffChain(chain, spec.displayName);
+        const flat = isFlatRateTariff(merged);
+        const effectiveTariff = flat ? toOpenEndedFlatTariff(merged) : merged;
+        const central = simulateTariff(gas, effectiveTariff);
         gasResults.push(central);
         const fixOrFloat: FixOrFloatEntry = {};
         gasFixOrFloat.set(spec.displayName, fixOrFloat);
 
-        if (stressWindow) {
-          const stressed = await buildStressResult(client, spec, "gas", region, stressWindow, gas);
-          if (stressed) {
-            if (stressed.unpricedReadings === 0 && stressed.totalPence <= central.totalPence) {
-              console.error(
-                `  ⚠ Stress result for ${spec.displayName} isn't worse than central — check the stress ` +
-                  `window's product coverage before trusting it.`,
-              );
-            }
-            gasResults.push(stressed);
-            specialRateLookups.set(stressed, buildStressRateLookup(stressed.tariff, stressWindow));
-            fixOrFloat.stress = stressed;
+        if (flat) {
+          const fixed = buildFixedResults(gas, effectiveTariff, spec, stressWindow !== undefined);
+          if (fixed.stress) {
+            gasResults.push(fixed.stress);
+            fixOrFloat.stress = fixed.stress;
           }
-        }
+          gasResults.push(fixed.asAt);
+          fixOrFloat.asAt = fixed.asAt;
+        } else {
+          if (stressWindow) {
+            const stressed = await buildStressResult(client, spec, "gas", region, stressWindow, gas);
+            if (stressed) {
+              if (stressed.unpricedReadings === 0 && stressed.totalPence <= central.totalPence) {
+                console.error(
+                  `  ⚠ Stress result for ${spec.displayName} isn't worse than central — check the stress ` +
+                    `window's product coverage before trusting it.`,
+                );
+              }
+              gasResults.push(stressed);
+              specialRateLookups.set(stressed, buildStressRateLookup(stressed.tariff, stressWindow));
+              fixOrFloat.stress = stressed;
+            }
+          }
 
-        const asAt = await buildAsAtResult(client, spec, "gas", region, asAtMs, environmentMonths, gas);
-        if (asAt) {
-          gasResults.push(asAt);
-          specialRateLookups.set(asAt, buildAsAtRateLookup(asAt.tariff, { asAtMs, environmentMonths }));
-          printAsAtNotes(asAt);
-          fixOrFloat.asAt = asAt;
+          const asAt = await buildAsAtResult(client, spec, "gas", region, asAtMs, environmentMonths, gas);
+          if (asAt) {
+            gasResults.push(asAt);
+            specialRateLookups.set(asAt, buildAsAtRateLookup(asAt.tariff, { asAtMs, environmentMonths }));
+            printAsAtNotes(asAt);
+            fixOrFloat.asAt = asAt;
+          }
         }
       }
 

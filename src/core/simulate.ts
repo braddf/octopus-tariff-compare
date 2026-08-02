@@ -31,6 +31,37 @@ export function rateAt(intervals: RateInterval[], epochMs: number): RateInterval
   return undefined;
 }
 
+/**
+ * A tariff with exactly one published unit rate and one standing charge for
+ * its whole (fetched) history — i.e. a fixed-term product, whose rate is
+ * quoted once at launch and never varies with calendar month or time of day.
+ * Month-matching / heating-tier fallback (asAtReprice) and window-replay
+ * (stressReplay) exist to handle rates that *do* vary — applying them to a
+ * fixed tariff instead makes it look like it has "no data" for 11 months of
+ * the year, when the truth is simpler: the one published rate applies to
+ * every reading, always.
+ */
+export function isFlatRateTariff(tariff: TariffRates): boolean {
+  return tariff.unitRates.length === 1 && tariff.standingCharges.length === 1;
+}
+
+/**
+ * Widen a flat-rate tariff's single unit rate and standing charge to cover
+ * all time, so a plain rateAt() lookup (simulateTariff) prices every reading
+ * regardless of date — the correct behaviour for a fixed product's published
+ * rate, which isn't tied to when it happened to launch. Only meaningful when
+ * isFlatRateTariff(tariff) is true.
+ */
+export function toOpenEndedFlatTariff(tariff: TariffRates): TariffRates {
+  const unit = tariff.unitRates[0]!;
+  const sc = tariff.standingCharges[0]!;
+  return {
+    ...tariff,
+    unitRates: [{ validFromMs: -Infinity, validToMs: Infinity, pencePerUnitIncVat: unit.pencePerUnitIncVat }],
+    standingCharges: [{ validFromMs: -Infinity, validToMs: Infinity, pencePerUnitIncVat: sc.pencePerUnitIncVat }],
+  };
+}
+
 /** Cost a set of readings on one tariff. Readings need not be sorted. */
 export function simulateTariff(
   readings: ConsumptionReading[],
