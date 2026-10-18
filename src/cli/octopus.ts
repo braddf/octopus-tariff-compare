@@ -248,23 +248,97 @@ export interface AccountAgreement {
   valid_to: string | null;
 }
 
+export interface MeterRegister {
+  identifier: string;
+  rate: string;
+  is_settlement_register: boolean;
+}
+
+/**
+ * A physical meter on a meter point. A point can carry several after an
+ * exchange — query consumption per serial and keep the ones returning data.
+ */
+export interface Meter {
+  serial_number: string;
+  registers?: MeterRegister[];
+}
+
 export interface ElectricityMeterPoint {
   mpan: string;
   is_export?: boolean;
+  meters?: Meter[];
   agreements: AccountAgreement[];
 }
 
 export interface GasMeterPoint {
   mprn: string;
+  meters?: Meter[];
   agreements: AccountAgreement[];
+}
+
+export interface AccountProperty {
+  id?: number;
+  address_line_1?: string;
+  address_line_2?: string;
+  town?: string;
+  postcode?: string;
+  moved_in_at?: string | null;
+  moved_out_at?: string | null;
+  electricity_meter_points?: ElectricityMeterPoint[];
+  gas_meter_points?: GasMeterPoint[];
 }
 
 export interface Account {
   number: string;
-  properties: Array<{
-    electricity_meter_points?: ElectricityMeterPoint[];
-    gas_meter_points?: GasMeterPoint[];
-  }>;
+  properties: AccountProperty[];
+}
+
+const GRAPHQL = "https://api.octopus.energy/v1/graphql/";
+
+/**
+ * Enumerate the account numbers an API key can see. There is no REST list
+ * endpoint (`GET /v1/accounts/` 403s even with a valid key), so this goes
+ * through GraphQL: exchange the key for a Kraken token, then query the
+ * viewer's accounts. Same host as everything else; never cached (the token
+ * is short-lived and the call is cheap).
+ */
+export async function enumerateAccounts(
+  apiKey: string,
+): Promise<Array<{ number: string; brand?: string; status?: string }>> {
+  const tokenRes = await fetch(GRAPHQL, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      query: "mutation($k:String!){obtainKrakenToken(input:{APIKey:$k}){token}}",
+      variables: { k: apiKey },
+    }),
+  });
+  if (!tokenRes.ok) throw new Error(`obtainKrakenToken failed: HTTP ${tokenRes.status}`);
+  const tokenBody = (await tokenRes.json()) as {
+    data?: { obtainKrakenToken?: { token?: string } };
+    errors?: Array<{ message: string }>;
+  };
+  const token = tokenBody.data?.obtainKrakenToken?.token;
+  if (!token) {
+    throw new Error(`obtainKrakenToken returned no token: ${tokenBody.errors?.[0]?.message ?? "unknown error"}`);
+  }
+
+  const accountsRes = await fetch(GRAPHQL, {
+    method: "POST",
+    // The bare token, no "Bearer " prefix (verified against the live API).
+    headers: { "Content-Type": "application/json", Authorization: token },
+    body: JSON.stringify({ query: "{viewer{accounts{number brand status}}}" }),
+  });
+  if (!accountsRes.ok) throw new Error(`viewer.accounts query failed: HTTP ${accountsRes.status}`);
+  const accountsBody = (await accountsRes.json()) as {
+    data?: { viewer?: { accounts?: Array<{ number: string; brand?: string; status?: string }> } };
+    errors?: Array<{ message: string }>;
+  };
+  const accounts = accountsBody.data?.viewer?.accounts;
+  if (!accounts) {
+    throw new Error(`viewer.accounts returned nothing: ${accountsBody.errors?.[0]?.message ?? "unknown error"}`);
+  }
+  return accounts;
 }
 
 export interface ProductSummary {

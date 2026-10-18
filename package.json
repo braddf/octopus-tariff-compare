@@ -9,6 +9,7 @@
   },
   "scripts": {
     "compare": "tsx src/cli/index.ts",
+    "sites": "tsx src/cli/sites.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
