@@ -92,6 +92,40 @@ PV rows are the new array only; from Sept both arrays are included and the
 figures are true whole-site numbers. Pre/post-Sept months are therefore not
 comparable. (Tariff backtests on meter import are unaffected either way.)
 
+## What the batteries are actually doing — and the action changes
+
+Checked from the 5-minute data (late Oct 2026):
+
+1. **Stone Barn's charge window is already fixed.** Charging now starts
+   00:35, inside the Go window (00:30–05:30), with zero 23:xx charging —
+   the "~£67/month leak" seen on 2026-10-18 has been resolved. The remaining
+   Barn action is unchanged: retry the Zappi pairing and move back to IOG if
+   the Go Fixed exit fee is small (IOG beats Go on every axis).
+
+2. **The Campsite battery never grid-charges — start doing so for winter.**
+   It only stores midday PV (~11–13 kWh/day in late Oct, SOC peaking at just
+   61–71%) and discharges over the 16:00–19:00 peak. That worked while PV was
+   plentiful, but on 2026-10-30 peak demand (14.9 kWh) exceeded what the
+   battery held and 4.5 kWh was bought at 38.64p. In deep winter PV will be
+   a fraction of this, leaving most of the ~21 kWh usable idle. Charging
+   overnight at 19.98p to cover the 38.64p peak band is an 18.7p/kWh margin —
+   at winter peak-window loads of ~10–15 kWh/day that is roughly **£55–85 a
+   month from a scheduler setting** (needs Piet's Solis login to save).
+   The 85% SOC cap only matters once this is done — then raise it too.
+
+3. **Old Dairy export: stay on the 12p flat — the Agile Outgoing idea is
+   dead.** Priced against the actual metered export profile (6,498 kWh,
+   Nov 2025–Oct 2026), Agile Outgoing would have paid **£706 (10.9p/kWh
+   weighted) vs £780 at 12p flat — £74/yr worse**. The earlier "~18.7p
+   average" was the time-average rate, dominated by evening peaks; the Old
+   Dairy exports midday, when Agile Outgoing is cheap. It only flips if
+   stage-2 dispatch deliberately holds export back for the evening peak.
+
+4. **Campsite contract renewal (2026-12-01) is better armed.** There is now
+   a true half-hourly whole-site load series for quotes, and the battery
+   already erases most of the 16:00–19:00 peak band — so a shaped tariff's
+   high peak rate matters less than it appears, and flat quotes may win.
+
 ## What this unlocks
 
 - A **meter-verified half-hourly demand series** per site — stage 2 (dispatch
