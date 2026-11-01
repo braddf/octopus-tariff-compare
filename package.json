@@ -11,6 +11,7 @@
     "compare": "tsx src/cli/index.ts",
     "sites": "tsx src/cli/sites.ts",
     "solar": "tsx src/cli/solar.ts",
+    "solar:export": "tsx src/cli/solar-export.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
