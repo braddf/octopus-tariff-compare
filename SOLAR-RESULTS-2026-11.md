@@ -96,11 +96,25 @@ comparable. (Tariff backtests on meter import are unaffected either way.)
 
 Checked from the 5-minute data (late Oct 2026):
 
-1. **Stone Barn's charge window is already fixed.** Charging now starts
-   00:35, inside the Go window (00:30–05:30), with zero 23:xx charging —
-   the "~£67/month leak" seen on 2026-10-18 has been resolved. The remaining
-   Barn action is unchanged: retry the Zappi pairing and move back to IOG if
-   the Go Fixed exit fee is small (IOG beats Go on every axis).
+1. **Stone Barn: the battery schedule moved, the Zappi didn't.** The battery
+   now charges from 00:35, inside the Go window — but hourly import shows a
+   >5 kW draw still starting at 23:30 (the old IOG window): hour 23 alone
+   imported 149 kWh in October at 35.51p. Moving the EV start to 00:30
+   shifts ~356 kWh/month into the 9.5p window: **~£93/month**. Then as
+   before: retry the Zappi pairing and move back to IOG if the Go Fixed exit
+   fee is small. Note the 6 kW inverter vs 9.8 kW median daily peak load —
+   stacked loads spill to grid regardless of battery state.
+
+1b. **Old Dairy: raise the overnight charge target.** The battery charges to
+   a flat ~91% (29/31 Oct mornings <95%) — a setting, not capacity — and hit
+   its 20% floor 7 of 31 evenings, pushing guest usage onto 33p. Target 100%
+   ≈ £10–20/month for one setting.
+
+1c. **Campsite baseload: ~2.2 kW around the clock** (~50 kWh/day, roughly
+   two-thirds of all consumption, every month incl. 3am). Identifying it
+   (immersion? pumps? hookup standby?) beats any tariff move — 500 W shaved
+   ≈ £900/yr. Also: the 12p export at Barn/Dairy is Outgoing *Variable*
+   (was 15p until 2026-03) — it can move again.
 
 2. **The Campsite battery never grid-charges — start doing so for winter.**
    It only stores midday PV (~11–13 kWh/day in late Oct, SOC peaking at just
