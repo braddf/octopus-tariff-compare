@@ -4,9 +4,10 @@ Backtest your own Octopus Energy smart-meter consumption against alternative
 Octopus tariffs (Agile, Tracker, Flexible, fixed deals) over the last 1–2
 years, using the public Octopus API.
 
-**Local-only by design.** Your API key lives in a `.env` file on your machine
-and is sent to exactly one place: `api.octopus.energy`. No backend, no
-telemetry, no third parties. Read the source — it's small on purpose.
+**Local-only by design.** Your API keys live in a `.env` file on your machine
+and are sent only to the APIs they belong to: `api.octopus.energy`, plus
+`soliscloud.com` if you opt into the solar disaggregation run. No backend, no
+telemetry, no other third parties. Read the source — it's small on purpose.
 
 ## Quick start
 

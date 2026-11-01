@@ -12,6 +12,7 @@ tariffs (Agile/Tracker/Flexible) using the public Octopus API.
 
 ## Commands
 - `pnpm run compare` — main run (needs .env, see .env.example)
+- `pnpm run solar` — SolisCloud 5-min disaggregation per station (SOLIS_* env)
 - `pnpm run typecheck` / `pnpm test`
 
 ## Known unknowns (untested against the live API)

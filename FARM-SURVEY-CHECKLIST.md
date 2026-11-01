@@ -38,25 +38,40 @@ in progress (it also breaks the REST account endpoint, which 500s).
 
 On the inverter stickers / Solis portal / installer handover docs:
 
-- [ ] **Solis inverter model numbers** (Barn + Farm) — the AC rating is the real
-      charge/discharge cap, not the 280 A cell limit.
-- [ ] Max **charge** current (we only have discharge: 280 A).
-- [ ] **Depth-of-discharge setting** (32.1 kWh nominal is probably ~29 usable).
+- [x] **Solis inverter model numbers** (2026-10-24, from stickers):
+      Stone Barn **S6-EH1P6K-L-PLUS** — 6 kW AC, battery max charge/discharge
+      135 A DC (≈6.9 kW at 51.2 V, so the 6 kW AC side binds).
+      Campsite **S6-EH1P8K-L-PLUS** — 8 kW AC, battery 190 A DC (≈9.7 kW;
+      8 kW AC binds). Both hybrid, battery 40–60 V, AC-input 40 A / 50 A.
+- [x] Max charge current — bound by the inverters above (135 A / 190 A), below
+      the cells' 280 A, so the battery's own charge limit no longer matters.
+- [x] **Depth-of-discharge — Campsite** (app, 2026-10-24): Over Discharge SOC
+      20%, **Max Charge SOC 85%**, Force Charge 10%, Battery Saving enabled,
+      battery model PYLON_LV → usable ≈ 65% × 32.1 = **~21 kWh**. The 85% cap
+      costs ~5 kWh of winter headroom — ask the installer if it can go to
+      95–100% (LFP tolerates it; likely a conservative default).
+- [x] **Stone Barn** (app, 2026-10-24): floor 20%, **Max Charge SOC 100%**,
+      Force Charge 10%, 135 A → usable ≈ 80% × 32.1 = **~25.7 kWh**. Set
+      sensibly; only the campsite's 85% cap needs the installer question.
 - [ ] **Old Dairy's battery**: capacity and commissioning date — it's a separate,
       probably older install than the two 32 kWh ones (12 Sept 2026).
 
 ## 4. Contracts & tariffs
 
-- [ ] **Commercial (Farm/campsite) contract**: unit rate, standing charge, and
-      **end date** — it's "Shape Shifter", 23.7 MWh/yr, the biggest prize.
+- [x] **Commercial (Farm/campsite) contract end date: 2026-12-01** — five
+      weeks out as of 2026-10-24. Bands 19.98p overnight / 20.60p day / 38.64p
+      16:00–19:00. Renewal is the moment to: get shaped + flat + half-hourly
+      quotes, raise the missing export MPAN, and not lapse onto deemed rates.
 - [ ] **Barn's 12-month fixed**: which product, and when does it end?
 - [ ] **Old Dairy IOG fixed**: start/end date of the 12M term (exit terms if any).
 
 ## 5. Data pulls while on the farm wifi (CSV exports, no API builds needed)
 
-- [ ] **Solis portal** CSV export: generation history for Old Dairy, Barn, Farm
-      arrays (per-array — commissioning dates differ: Old Dairy ~Jan 2026,
-      the others ~June 2026).
+- [x] **Solis portal** CSV export — superseded: Piet supplied SolisCloud API
+      credentials (2026-11-01) and `pnpm run solar` now pulls 5-minute
+      PV/load/battery/grid history for all three Solis stations directly,
+      validated against smart-meter half-hours (Old Dairy import matched
+      to 0.0%).
 - [ ] **Solarman** CSV for the old 12-panel farm set (expect gaps, that's fine).
 - [ ] **myenergi/Zappi** session history for both Zappis — lets us net guest EV
       charging out of Old Dairy's demand.

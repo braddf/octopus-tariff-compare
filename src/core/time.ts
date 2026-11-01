@@ -134,6 +134,48 @@ export function londonMonthStartUTC(year: number, monthIndex0: number): number {
   return guessMs - hour * 3_600_000;
 }
 
+const wallParts = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Europe/London",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  hour12: false,
+});
+
+/** London wall-clock time of an instant, re-encoded as if it were UTC. */
+function londonWallMs(epochMs: number): number {
+  const p: Record<string, string> = {};
+  for (const part of wallParts.formatToParts(epochMs)) p[part.type] = part.value;
+  const hour = p.hour === "24" ? 0 : Number(p.hour);
+  return Date.UTC(Number(p.year), Number(p.month) - 1, Number(p.day), hour, Number(p.minute), Number(p.second));
+}
+
+/**
+ * UTC instant of a Europe/London wall-clock time ("YYYY-MM-DD" + "HH:mm[:ss]").
+ *
+ * Needed where a data source timestamps in local wall time (the Solis cloud
+ * encodes its epoch field in the portal's configured zone, not UTC, so only
+ * the wall-clock string is trustworthy). At the autumn DST transition the
+ * 01:00–02:00 wall hour occurs twice; this resolves to one of the two valid
+ * instants — an accepted one-hour-per-year ambiguity.
+ */
+export function londonWallToEpoch(dateKey: string, timeStr: string): number {
+  const [y, mo, d] = dateKey.split("-").map(Number);
+  const [h, mi, s] = timeStr.split(":").map(Number);
+  const target = Date.UTC(y!, mo! - 1, d!, h!, mi ?? 0, s ?? 0);
+  // Fixed-point iteration: adjust the guess by how far its wall time misses.
+  let epoch = target;
+  for (let i = 0; i < 3; i++) {
+    const miss = londonWallMs(epoch) - target;
+    if (miss === 0) break;
+    epoch -= miss;
+  }
+  return epoch;
+}
+
 const halfHourParts = new Intl.DateTimeFormat("en-GB", {
   timeZone: "Europe/London",
   hour: "2-digit",
