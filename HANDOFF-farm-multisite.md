@@ -360,6 +360,36 @@ entirely independent of any modelling done here.
   occupancy is high and stable enough not to be a major swing factor — the
   stability premise survives in aggregate even though demand is guest-driven
   rather than habitual.
+- **TODO — site temperature series (open data).** Add an open-source
+  historical temperature source and join it to the load series, so winter load
+  can be explained by weather instead of guessed at. First question it answers:
+  why Campsite overnight import (00:00–07:00) rose from ~12 to ~26 kWh/night
+  between Oct and Nov 2026, with night-to-night swings of 8–52 kWh that look
+  thermostat-driven. Candidate: Open-Meteo historical API (free, no key).
+  Constraints: it sends a location to a third party, which the README
+  currently says never happens (only `api.octopus.energy` is contacted), so use
+  town-level coordinates, not the property's, and keep it opt-in; fetch in
+  `src/cli/`, keep the degree-day maths in `src/core/` (pure, epoch-ms).
+  Added 2026-12-07.
+- **IDEA — booking calendar integration.** Join the holiday-let and campsite
+  bookings (occupancy, pitch type, hook-up pitches, check-in/out times) to the
+  load series. The Campsite overnight analysis (SOLAR-RESULTS-2026-11.md,
+  "Campsite winter update") reads as guest heaters on hook-ups, with step-ups
+  at about 17:00 and step-downs at 10:00–11:00; a calendar would confirm or
+  refute that by night and give kWh and cost per occupied pitch. It would also
+  supply the "campsite season profile" in the list above. Start with a CSV or
+  iCal export from whichever booking system the farm uses (find out which);
+  consistent with the CSV-first approach for generation data, and it keeps
+  guest personal data out: import only dates, unit type and pitch counts.
+  Added 2026-12-07.
+- **IDEA — dashboard for the family.** Once temperature and bookings are in,
+  one page per site telling the story of the day, week and month: what was
+  used and why (heating nights, guest arrivals, battery empty by 18:00),
+  what it cost against the previous month, and one suggested action. The
+  `src/core/` functions are browser-compatible by design, so this can run
+  client-side with the API key never leaving the browser; the Solis and
+  booking feeds would need the same treatment or a local-only export step.
+  Added 2026-12-07.
 
 ---
 

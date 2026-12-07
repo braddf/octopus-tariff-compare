@@ -140,6 +140,99 @@ Checked from the 5-minute data (late Oct 2026):
    already erases most of the 16:00–19:00 peak band — so a shaped tariff's
    high peak rate matters less than it appears, and flat quotes may win.
 
+## Campsite winter update — November bill and overnight load (data to 2026-12-06)
+
+Run 2026-12-07 from the Farm account (A-D4BD1E37) and the refreshed Solis cache.
+Bill figures are our own pricing of the meter readings, not invoice amounts
+(the GraphQL bills query returns no amounts); VAT treatment is unconfirmed.
+
+**Correction to item 4 above: the contract did not wait for 2026-12-01.** The
+Shape Shifter agreement was replaced on **2026-11-06** by
+`BUS-12M-FIXED-SHAPE-SHIFTER-26-11-02`, running to 2027-11-06. Whether the
+early renewal was chosen or rolled over automatically is not yet known.
+
+### Rates (p/kWh, as published; night 00–07, day 07–16 and 19–24, peak 16–19)
+
+| Period | Night | Day | Peak | Standing charge |
+|---|---|---|---|---|
+| to 30 Sep (old product) | 20.98 | 21.63 | 40.57 | 62.83p/day |
+| 1 Oct to 5 Nov (same product) | 19.98 | 20.60 | 38.64 | 62.83p/day |
+| from 6 Nov (new product) | 25.50 | 27.91 | 52.35 | 64.72p/day |
+
+The renewal raised unit rates about 35%. The 1 Oct drop (about 5%) is a
+scheduled change inside the old product.
+
+### Why November was large (Farm meter)
+
+| Month | kWh/day | £/day incl. standing charge | Avg p/kWh |
+|---|---|---|---|
+| Sep | 30 | 7.44 | 22.6 |
+| Oct | 34 | 7.83 | 21.1 |
+| Nov 6–30 | 80 | 23.11 | 28.1 |
+| Dec 1–5 | 54 | 15.25 | 27.1 |
+
+November energy cost about £633 (2,333 kWh) against £223 in October. About
+£270 of the rise is extra usage and about £140 is the new rates. December's
+first five days are cheaper than November but still about double October.
+Five days is too few to call a trend.
+
+### Overnight (00:00–07:00) usage, Campsite, average per night
+
+| | Sep | Oct 1–24 | Nov 6–30 | Dec 1–6 |
+|---|---|---|---|---|
+| Used | 14.9 kWh | 15.0 | 26.1 | 19.3 |
+| From battery | 2.7 | 3.9 | 0.0 | 0.1 |
+| From grid | 12.7 | 11.8 | 26.4 | 19.7 |
+
+Two causes. The battery stopped covering any of the night once solar fell
+(about 28 kWh/day in Sep, about 8 in Nov, about 3 in Dec), worth about 4
+kWh a night. Real usage rose by about 11 kWh a night. At 25.5p the extra
+costs about £2.80 a night on an average November night and up to about £13
+on the worst (51 kWh on 2026-11-22).
+
+### Battery behaviour
+
+- Grid-charging started about 2026-10-24, in a **14:00–16:00** window at about
+  6.3 kW, so the battery reaches only about 52% SOC (about 10.5 kWh). The
+  window length is the limit; the 85% cap is not reached.
+- It drains to the 20% floor by 18:00–20:00 in November (19:40–21:50 in
+  December) and sits there until morning. Peak-band imports were 0–15 kWh on
+  November days when it emptied early (worst: 11-21), and are about 0.2 kWh/day
+  in December.
+- Charging more in the day does not help the night: 27.9p day-band charging
+  costs more than buying at 25.5p overnight, before losses. The only margin
+  worth chasing is night (25.5p) to peak (52.35p). Modest changes: raise the
+  charge amount to about 65% as cold-day cover (about £20–30 in a cold
+  month), and move the charge to overnight (about £90/yr).
+- 2026-11-16 to 18: Solis SOC reads 0% and 11-18 has a zero-load night. This
+  looks like a logging dropout.
+
+### What the extra load looks like (5-minute whole-site load)
+
+- High nights are a sustained plateau, not a cycling load. 21–22 Nov: stepped
+  up about 16:00–17:00, sat at 6–9 kW for about 19 hours, dropped to about
+  3 kW at about 11:00. The quietest night (2 Dec) was flat at about 1.3 kW.
+- 5-minute steps cluster tightly at about 1.9 kW (median up 1.89 kW, down
+  1.87 kW), with a second group near 1 kW. The 2 kW steps also appear in the
+  day and evening. Plateau levels of 5–7 kW fit a baseload of about 1.3–1.5 kW
+  plus two to four 2 kW-class units.
+- Sustained step-ups peak at 17:00 (13 events); step-downs peak at
+  10:00–11:00 (26 events, 16 of them in the 11:00 hour). That fits a
+  check-in and check-out rhythm.
+- No heat-pump signature: about one isolated defrost-like dip per high night.
+
+**Reading:** the best fit is guests' motorhome or caravan heaters on hook-ups,
+or fixed 1–2 kW electric heaters in a building such as pods or the shower
+block. A modulating heat pump would not give fixed-size steps. The shower block
+heat pump may still contribute to the smooth 1.3–3 kW part, and this data
+cannot separate it. This is circumstantial: the Solis load is whole-site with
+no per-circuit data.
+
+**To confirm:** (1) compare the high nights (11-13, 11-14, 11-17, 11-22,
+11-25, 12-04) with the booking calendar; (2) establish whether hook-up
+electricity is metered or included in the pitch fee; (3) switch the shower
+block heat pump off for one night and see whether the 1.3 kW floor moves.
+
 ## What this unlocks
 
 - A **meter-verified half-hourly demand series** per site — stage 2 (dispatch
