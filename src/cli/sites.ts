@@ -15,11 +15,13 @@ import type { ConsumptionReading, SimulationResult } from "../core/types.ts";
 import {
   OctopusClient,
   enumerateAccounts,
+  fetchAccountGraphQL,
   type AccountProperty,
   type ElectricityMeterPoint,
   type GasMeterPoint,
 } from "./octopus.ts";
 import {
+  accountFromGraphQL,
   agreementsWithoutUnitRates,
   mergeSerialReadings,
   regionFromAgreements,
@@ -431,10 +433,23 @@ async function main(): Promise<void> {
       let properties: AccountProperty[];
       try {
         properties = (await client.account(number)).properties;
-      } catch (err) {
-        failures.push(`account ${number}: ${firstLine(err)}`);
-        console.log(`⚠ ${failures[failures.length - 1]}`);
-        continue;
+      } catch (restErr) {
+        // Some accounts 500 on the REST endpoint (A-ACF57023 does, likely over
+        // a half-registered export MPAN); GraphQL serves the same data fine.
+        console.log(`⚠ account ${number}: REST failed (${firstLine(restErr)}) — falling back to GraphQL.`);
+        try {
+          const mapped = accountFromGraphQL(number, await fetchAccountGraphQL(apiKey, number));
+          for (const mpan of mapped.skippedMpans) {
+            console.log(
+              `  ⚠ MPAN ${mpan}: no meters and no agreements — likely an in-progress registration; skipping.`,
+            );
+          }
+          properties = mapped.account.properties;
+        } catch (gqlErr) {
+          failures.push(`account ${number}: REST: ${firstLine(restErr)}; GraphQL: ${firstLine(gqlErr)}`);
+          console.log(`⚠ ${failures[failures.length - 1]}`);
+          continue;
+        }
       }
       for (const property of properties) {
         const label = siteLabel(number, property);

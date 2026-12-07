@@ -1,12 +1,18 @@
 import { describe, expect, it } from "vitest";
 import {
+  accountFromGraphQL,
   agreementsWithoutUnitRates,
   mergeSerialReadings,
   regionFromAgreements,
   siteLabel,
   splitMeterPoints,
 } from "../src/cli/sitemodel.ts";
-import type { AccountAgreement, ElectricityMeterPoint } from "../src/cli/octopus.ts";
+import type {
+  AccountAgreement,
+  ElectricityMeterPoint,
+  GraphQLElectricityMeterPoint,
+  GraphQLProperty,
+} from "../src/cli/octopus.ts";
 import type { ConsumptionReading, TariffRates } from "../src/core/types.ts";
 
 const HH = 30 * 60_000;
@@ -96,6 +102,94 @@ describe("siteLabel", () => {
 
   it("falls back when the postcode is missing", () => {
     expect(siteLabel("A-123", { address_line_1: "1 Farm Lane" })).toBe("1 Farm Lane (account A-123)");
+  });
+});
+
+describe("accountFromGraphQL", () => {
+  const gqlAgr = (
+    tariffCode: string | undefined,
+    validFrom = "2025-01-01T00:00:00Z",
+    validTo: string | null = null,
+  ) => ({ validFrom, validTo, tariff: tariffCode === undefined ? null : { tariffCode } });
+  const gqlPoint = (
+    mpan: string,
+    meters: string[],
+    agreements: ReturnType<typeof gqlAgr>[],
+  ): GraphQLElectricityMeterPoint => ({
+    mpan,
+    meters: meters.map((serialNumber) => ({ serialNumber })),
+    agreements,
+  });
+  const prop = (points: GraphQLElectricityMeterPoint[]): GraphQLProperty => ({
+    address: "Stone Barn",
+    postcode: "AB1 2CD",
+    electricityMeterPoints: points,
+  });
+
+  it("maps camelCase fields onto the REST snake_case shapes", () => {
+    const { account, skippedMpans } = accountFromGraphQL("A-1", [
+      prop([gqlPoint("1000", ["S1"], [gqlAgr("E-1R-VAR-22-11-01-H", "2025-01-01T00:00:00Z", "2025-06-01T00:00:00Z")])]),
+    ]);
+    expect(skippedMpans).toEqual([]);
+    expect(account.number).toBe("A-1");
+    const property = account.properties[0]!;
+    expect(property.address_line_1).toBe("Stone Barn");
+    expect(property.postcode).toBe("AB1 2CD");
+    const point = property.electricity_meter_points![0]!;
+    expect(point.mpan).toBe("1000");
+    expect(point.meters).toEqual([{ serial_number: "S1" }]);
+    expect(point.agreements).toEqual([
+      { tariff_code: "E-1R-VAR-22-11-01-H", valid_from: "2025-01-01T00:00:00Z", valid_to: "2025-06-01T00:00:00Z" },
+    ]);
+  });
+
+  it("marks points as export when a tariff code contains OUTGOING or EXPORT", () => {
+    const { account } = accountFromGraphQL("A-1", [
+      prop([
+        gqlPoint("1", ["S1"], [gqlAgr("E-1R-OUTGOING-FIX-12M-H")]),
+        gqlPoint("2", ["S2"], [gqlAgr("E-1R-EXPORT-VAR-H")]),
+        gqlPoint("3", ["S3"], [gqlAgr("E-1R-VAR-22-11-01-H")]),
+      ]),
+    ]);
+    const points = account.properties[0]!.electricity_meter_points!;
+    expect(points.map((p) => !!p.is_export)).toEqual([true, true, false]);
+  });
+
+  it("skips a point with zero meters and zero agreements, naming its MPAN", () => {
+    const { account, skippedMpans } = accountFromGraphQL("A-1", [
+      prop([gqlPoint("9999", [], []), gqlPoint("1000", ["S1"], [gqlAgr("E-1R-VAR-22-11-01-H")])]),
+    ]);
+    expect(skippedMpans).toEqual(["9999"]);
+    expect(account.properties[0]!.electricity_meter_points!.map((p) => p.mpan)).toEqual(["1000"]);
+  });
+
+  it("keeps a point that has meters but no agreements, as import", () => {
+    const { account, skippedMpans } = accountFromGraphQL("A-1", [prop([gqlPoint("1000", ["S1"], [])])]);
+    expect(skippedMpans).toEqual([]);
+    const point = account.properties[0]!.electricity_meter_points![0]!;
+    expect(point.is_export).toBe(false);
+    expect(point.agreements).toEqual([]);
+  });
+
+  it("drops agreements without a tariff code but keeps the point", () => {
+    const { account } = accountFromGraphQL("A-1", [
+      prop([gqlPoint("1000", ["S1"], [gqlAgr(undefined), gqlAgr("E-1R-VAR-22-11-01-H")])]),
+    ]);
+    const point = account.properties[0]!.electricity_meter_points![0]!;
+    expect(point.agreements.map((a) => a.tariff_code)).toEqual(["E-1R-VAR-22-11-01-H"]);
+  });
+
+  it("tolerates null arrays and missing address", () => {
+    const { account, skippedMpans } = accountFromGraphQL("A-1", [
+      { address: null, postcode: null, electricityMeterPoints: null },
+      prop([{ mpan: "7777", meters: null, agreements: null }]),
+    ]);
+    expect(account.properties[0]).toEqual({
+      address_line_1: undefined,
+      postcode: undefined,
+      electricity_meter_points: [],
+    });
+    expect(skippedMpans).toEqual(["7777"]);
   });
 });
 

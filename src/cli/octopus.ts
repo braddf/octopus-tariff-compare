@@ -295,16 +295,8 @@ export interface Account {
 
 const GRAPHQL = "https://api.octopus.energy/v1/graphql/";
 
-/**
- * Enumerate the account numbers an API key can see. There is no REST list
- * endpoint (`GET /v1/accounts/` 403s even with a valid key), so this goes
- * through GraphQL: exchange the key for a Kraken token, then query the
- * viewer's accounts. Same host as everything else; never cached (the token
- * is short-lived and the call is cheap).
- */
-export async function enumerateAccounts(
-  apiKey: string,
-): Promise<Array<{ number: string; brand?: string; status?: string }>> {
+/** Exchange the API key for a short-lived Kraken token (GraphQL auth). */
+async function obtainKrakenToken(apiKey: string): Promise<string> {
   const tokenRes = await fetch(GRAPHQL, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -322,7 +314,20 @@ export async function enumerateAccounts(
   if (!token) {
     throw new Error(`obtainKrakenToken returned no token: ${tokenBody.errors?.[0]?.message ?? "unknown error"}`);
   }
+  return token;
+}
 
+/**
+ * Enumerate the account numbers an API key can see. There is no REST list
+ * endpoint (`GET /v1/accounts/` 403s even with a valid key), so this goes
+ * through GraphQL: exchange the key for a Kraken token, then query the
+ * viewer's accounts. Same host as everything else; never cached (the token
+ * is short-lived and the call is cheap).
+ */
+export async function enumerateAccounts(
+  apiKey: string,
+): Promise<Array<{ number: string; brand?: string; status?: string }>> {
+  const token = await obtainKrakenToken(apiKey);
   const accountsRes = await fetch(GRAPHQL, {
     method: "POST",
     // The bare token, no "Bearer " prefix (verified against the live API).
@@ -339,6 +344,59 @@ export async function enumerateAccounts(
     throw new Error(`viewer.accounts returned nothing: ${accountsBody.errors?.[0]?.message ?? "unknown error"}`);
   }
   return accounts;
+}
+
+// ------------------------------------------------- GraphQL account fallback
+
+/**
+ * GraphQL account shapes: camelCase, unlike the REST snake_case above.
+ * Map to the REST types with accountFromGraphQL (sitemodel.ts) before use.
+ */
+export interface GraphQLAgreement {
+  validFrom: string;
+  validTo: string | null;
+  tariff: { tariffCode?: string } | null;
+}
+
+export interface GraphQLElectricityMeterPoint {
+  mpan: string;
+  meters: Array<{ serialNumber: string }> | null;
+  agreements: GraphQLAgreement[] | null;
+}
+
+export interface GraphQLProperty {
+  address: string | null;
+  postcode: string | null;
+  electricityMeterPoints: GraphQLElectricityMeterPoint[] | null;
+}
+
+const ACCOUNT_QUERY =
+  "query($n:String!){account(accountNumber:$n){properties{address postcode " +
+  "electricityMeterPoints{mpan meters{serialNumber} " +
+  "agreements(includeInactive:true){validFrom validTo tariff{... on TariffType{tariffCode}}}}}}}";
+
+/**
+ * Account details via GraphQL, for accounts whose REST endpoint is broken
+ * (A-ACF57023 500s, likely over a half-registered export MPAN). Never cached,
+ * like enumerateAccounts.
+ */
+export async function fetchAccountGraphQL(apiKey: string, accountNumber: string): Promise<GraphQLProperty[]> {
+  const token = await obtainKrakenToken(apiKey);
+  const res = await fetch(GRAPHQL, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: token },
+    body: JSON.stringify({ query: ACCOUNT_QUERY, variables: { n: accountNumber } }),
+  });
+  if (!res.ok) throw new Error(`GraphQL account query failed: HTTP ${res.status}`);
+  const body = (await res.json()) as {
+    data?: { account?: { properties?: GraphQLProperty[] } };
+    errors?: Array<{ message: string }>;
+  };
+  const properties = body.data?.account?.properties;
+  if (!properties) {
+    throw new Error(`GraphQL account query returned nothing: ${body.errors?.[0]?.message ?? "unknown error"}`);
+  }
+  return properties;
 }
 
 export interface ProductSummary {
